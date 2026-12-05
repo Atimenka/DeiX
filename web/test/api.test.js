@@ -264,6 +264,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (path === 'registration_challenges') {
     if (init.method === 'POST') { db.registrationChallenges.push(body); return jsonResponse(201); }
     const hash = (u.searchParams.get('token_hash') || '').slice(3);
+    if (init.method === 'PATCH') { const row = db.registrationChallenges.find(r => r.token_hash === hash); if (row) Object.assign(row, body); return jsonResponse(204); }
     return jsonResponse(200, db.registrationChallenges.filter(r => r.token_hash === hash && new Date(r.expires_at) > new Date()));
   }
   if (path === 'rpc/consume_registration_challenge') {
@@ -1250,5 +1251,8 @@ test('Brevo refusal does not create an account', async () => {
     const count = db.users.size;
     assert.equal((await call(authHandler, { action: 'request_registration', email: 'brevo-failed@example.org' }, { headers: { 'x-forwarded-for': '7.7.7.8' } })).status, 502);
     assert.equal(db.users.size, count);
+    const diagnostic = db.registrationChallenges.at(-1);
+    assert.equal(diagnostic.mail_error_status, 400);
+    assert.equal(diagnostic.mail_error_category, 'sender');
   } finally { delete db.brevoReject; delete process.env.BREVO_API_KEY; delete process.env.MAIL_FROM; }
 });

@@ -91,6 +91,22 @@ async function signIn(email, password) {
   return r.data;
 }
 
+// Keep only bounded categories and HTTP status, never provider text or secrets.
+function mailFailureDiagnostic(error) {
+  const message = String(error && error.message || '');
+  const match = /^mail provider answered (\d{3})\b/.exec(message);
+  const status = match && Number(match[1]) >= 400 && Number(match[1]) <= 599 ? Number(match[1]) : null;
+  const lower = message.toLowerCase();
+  let category = 'other';
+  if (!match && /fetch failed|network|timeout|timed out/.test(lower)) category = 'network';
+  else if (/sender|from address|domain/.test(lower)) category = 'sender';
+  else if (/api.?key|unauthori[sz]ed|invalid key/.test(lower)) category = 'api_key';
+  else if (/ip address|ip not|unrecognised ip|unrecognized ip/.test(lower)) category = 'ip';
+  else if (/quota|credit|limit/.test(lower)) category = 'quota';
+  else if (/account|suspended|activat/.test(lower)) category = 'account';
+  return { mail_error_status: status, mail_error_category: category };
+}
+
 async function requestRegistration(req, res, body) {
   const ip = clientIp(req);
   const email = String(body.email || '').trim().toLowerCase();
@@ -119,6 +135,11 @@ async function requestRegistration(req, res, body) {
     await sendMail({ to: email, subject: lang === 'en' ? 'Confirm your email — DeiX' : 'Подтвердите почту — DeiX', text, html: `<p>${lang === 'en' ? 'Confirm your email and finish registration:' : 'Подтвердите почту и завершите регистрацию:'}</p><p><a href="${link.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])}">${lang === 'en' ? 'Finish registration' : 'Завершить регистрацию'}</a></p><p>${lang === 'en' ? 'This link expires in 24 hours. Ignore it if you did not request it.' : 'Ссылка действует 24 часа. Если вы не запрашивали её, игнорируйте письмо.'}</p>` });
   } catch (e) {
     console.error('registration mail failed:', e && e.message);
+    try {
+      await sb(`registration_challenges?token_hash=eq.${sha256(token)}`, { method: 'PATCH', body: mailFailureDiagnostic(e) });
+    } catch (diagnosticError) {
+      console.error('registration mail diagnostic could not be saved');
+    }
     throw new HttpError(502, 'Не удалось отправить письмо. Попробуйте позже.');
   }
   return send(res, 200, { ok: true });
