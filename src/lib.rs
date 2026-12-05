@@ -11,9 +11,12 @@ mod ramdisk;
 mod auth;
 mod autostart;
 mod bootlogo;
+mod bootprof;
 mod bootchain;
+mod bootmap;
 mod bugreport;
 mod cli;
+mod cloudauth;
 mod cp866;
 mod cpuid;
 mod crypto;
@@ -21,6 +24,11 @@ mod crypto_storage;
 mod devauth;
 mod devmode;
 mod diag;
+mod dinit;
+mod ds;
+mod duil;
+mod erofs;
+mod erofs_disk;
 mod ext2;
 mod font;
 mod font_cyrillic;
@@ -32,26 +40,40 @@ mod drivers;
 mod init_parser;
 mod install;
 mod interrupts;
+mod jpeg;
 mod keyboard;
+mod ps2_set2;
 mod lang;
 mod linux;
 mod loginui;
 mod luks;
+mod media;
+mod mediapack;
 mod mex;
 mod nanocore;
-mod ipc;
 mod mm;
 mod module;
 mod mouse;
+mod mouse_speed;
+mod mouse_buttons;
+mod usb_hid_mouse;
+mod usb_keyboard;
+mod usb2;
 mod microcode;
 mod net;
 mod nouveau;
+mod nvidia_probe;
 mod partition_map;
 mod pci;
 mod pkg;
 mod png;
 mod port;
 mod process;
+mod process_ipc;
+mod service_rpc;
+mod process_heartbeat;
+mod session_snapshot;
+mod boot_config;
 mod renderer;
 mod rng;
 mod rtc;
@@ -61,11 +83,11 @@ mod security_monitor;
 mod serial;
 mod sound;
 mod spinlock;
-mod smp;
 mod sync;
 mod sysfs;
 mod timer;
 mod ui;
+mod update;
 mod userfs;
 mod usermode;
 mod vault;
@@ -73,7 +95,6 @@ mod vbe;
 mod vga;
 mod vgaglobal;
 mod vfs;
-mod usb;
 mod vmmouse;
 
 use core::panic::PanicInfo;
@@ -106,11 +127,6 @@ pub extern "C" fn kernel_main() -> ! {
     // На этом этапе прерывания ещё физически выключены (interrupts::init()
     // ниже их только включит), поэтому прямой доступ безопасен.
 
-    // NANOCORE — миниминальное ядро, запускается ПЕРВОЙ, до всего остального.
-    // Оно обеспечивает базовые услуги: память, планирование, IPC.
-    // Всё остальное (dinit, службы, GUI) — процессы Ring 3 под его управлением.
-    nanocore::init();
-
     // ВАЖНО для установленного диска: install не копирует .data ядра
     // (там живое состояние SpinLock/глобалов), поэтому на старте WRITER
     // нулевой — переинициализируем его ДО первого вывода.
@@ -122,10 +138,14 @@ pub extern "C" fn kernel_main() -> ! {
     crate::serial_println!("=== DeiX boot: serial debug active ===");
 
     crate::serial_println!("[deix] A: font start");
-    font::install_cyrillic_font();
+    if !vbe::using_bios_framebuffer() { font::install_cyrillic_font(); }
     crate::serial_println!("[deix] B: font done");
 
-    vgaglobal::with_writer(|w| w.clear_screen());
+    if !vbe::using_bios_framebuffer() {
+        vgaglobal::with_writer(|w| w.clear_screen());
+        bootlogo::show_early_text();
+    }
+    vgaglobal::set_boot_quiet(true);
     crate::serial_println!("[deix] C: clear done");
 
     println!("{} - mini kernel booted successfully!", OS_RELEASE);
@@ -147,8 +167,14 @@ pub extern "C" fn kernel_main() -> ! {
     println!("Boot step 1/4: interrupts");
     interrupts::init();
 
-    // RAM-диск: при загрузке с USB/Ventoy загрузчик положил весь образ
-    // в 0x2000000. Теперь чтение защищено обработчиками исключений.
+    // ATA-проверка RAM-диска может формировать сообщение об ошибке через alloc.
+    allocator::init();
+
+    // RAM-диск: загрузчик (ramboot/ISO-стаб) положил весь образ в
+    // 0x4000000. Если аппаратный ATA-диск отвечает и содержит тот же
+    // образ — работаем через ATA (данные сохраняются); если нет
+    // (USB/Ventoy) — разделы читаются из памяти. Чтение защищено
+    // обработчиками исключений.
     println!("Boot step 2/4: ramdisk");
     crate::ramdisk::init();
 
@@ -164,41 +190,44 @@ pub extern "C" fn kernel_main() -> ! {
     println!("PIT timer (~100 Hz): OK");
     crate::serial_println!("[deix] H: pit ok");
 
-    allocator::init();
     println!("Heap allocator (16 MiB): OK");
     crate::serial_println!("[deix] I: heap ok");
-    crate::serial_println!("[deix] T0: heap ok ({} ms)", timer::uptime_ms());
+    bootprof::mark("heap ready");
 
     // Система диагностики: с этого момента каждое существенное событие
-    // регистрируется в кольцевом буфере и уходит в serial.
+    // регистрируется в кольцевом буфере и уходит в serial. Постоянное
+    // хранилище подключается позже (diag::storage_ready), когда /userdata
+    // доступен — буфер до тех пор ничего не теряет.
     diag::init();
-    crate::serial_println!("[deix] T1: diag init done ({} ms)", timer::uptime_ms());
+    bootprof::mark("diag ring ready");
 
-    println!("PS/2 keyboard: OK (handled via IRQ1)");
+    // Mouse/controller commands and their ACKs share port 0x60 with IRQs.
+    // Prevent an IRQ handler from stealing a response during configuration.
+    sync::without_interrupts(|| mouse::init(800, 600));
+    let keyboard_ok = keyboard::init();
+    println!("PS/2 keyboard: {} (IRQ1 + polling)", if keyboard_ok { "initialized" } else { "unconfirmed" });
+    println!("PS/2 mouse: initialization attempted");
 
-    mouse::init(800, 600);
-    // USB-подсистема
-    println!("USB subsystem: initializing...");
-    usb::init();
-    crate::serial_println!("[deix] T2: mouse+usb done ({} ms)", timer::uptime_ms());
-    println!("PS/2 mouse: OK (handled via IRQ12)");
-
-    // SMP — многоядерность
-    println!("SMP subsystem: initializing...");
-    smp::init();
-    crate::serial_println!("[deix] T3: smp done ({} ms)", timer::uptime_ms());
-
-    crate::serial_println!("[deix] T4: before ata ({} ms)", timer::uptime_ms());
-    if ata::is_present() {
+    if crate::ramdisk::is_active() {
+        // Загрузка с USB/Ventoy: разделы читаются из RAM-диска, аппаратный
+        // ATA-контроллер к флешке отношения не имеет — инициализацию
+        // пропускаем (порты 0x1F0 либо не отвечают, либо ведут себя как
+        // чужой диск).
+        println!("ATA disk: not used (RAM-диск активен — загрузка с USB/Ventoy)");
+    } else if ata::is_present() {
+        match ata::enable_multiple() {
+            0 => crate::serial_println!("[ata] READ MULTIPLE недоступен — чтение по одному сектору"),
+            n => crate::serial_println!("[ata] READ MULTIPLE включён: {} секторов за один DRQ", n),
+        }
+        ata::enable_irq_wait();
         println!("ATA disk: OK (PIO mode)");
     } else {
         println!("ATA disk: not detected");
     }
-    crate::serial_println!("[deix] T5: ata done ({} ms)", timer::uptime_ms());
 
-    crate::serial_println!("[deix] T6: before rtl8139 ({} ms)", timer::uptime_ms());
+    bootprof::mark("ata probe");
     let net_ok = rtl8139::init();
-    crate::serial_println!("[deix] T7: rtl8139 done ({} ms)", timer::uptime_ms());
+    bootprof::mark("rtl8139 init");
     if net_ok {
         println!(
             "Network: IP {}.{}.{}.{} (type 'ifconfig' for details)",
@@ -208,10 +237,10 @@ pub extern "C" fn kernel_main() -> ! {
         println!("Network: no RTL8139 card found (run QEMU with '-net nic,model=rtl8139 -net user')");
     }
 
-    crate::serial_println!("[deix] T8: before gpu ({} ms)", timer::uptime_ms());
+
     let gpu_info = gpu::detect();
-    crate::serial_println!("[deix] T9: gpu done ({} ms)", timer::uptime_ms());
     let gpu_ok = gpu_info.is_some();
+    bootprof::mark("gpu detect");
     match gpu_info {
         Some(info) => {
             println!(
@@ -223,9 +252,8 @@ pub extern "C" fn kernel_main() -> ! {
         None => println!("GPU: no display controller found on PCI bus"),
     }
 
-    crate::serial_println!("[deix] T10: before hda ({} ms)", timer::uptime_ms());
     let audio_ok = hda::init();
-    crate::serial_println!("[deix] T11: hda done ({} ms)", timer::uptime_ms());
+    bootprof::mark("hda init");
     if audio_ok {
         println!("Audio: Intel High Definition Audio (HDA) ready");
     } else {
@@ -235,21 +263,29 @@ pub extern "C" fn kernel_main() -> ! {
     println!("Default language: English. Type 'lang ru' to switch to Russian.");
 
     bootlogo::show("starting system...");
+    bootprof::mark("boot logo shown");
 
     bootlogo::set_status("verifying boot partitions...");
-    crate::serial_println!("[deix] T12: before bootchain ({} ms)", timer::uptime_ms());
-    // run_boot_chain отложено: проверка образа ядра читает весь kernel.bin
-    // из EROFS (multi-MB), что добавляет секунды к загрузке.
-    crate::bootchain::mark_verification_pending();
-    crate::serial_println!("[deix] T13: bootchain deferred ({} ms)", timer::uptime_ms());
+    match crate::bootchain::run_boot_chain() {
+        Ok(summary) => crate::println!("{}", summary),
+        Err(e) => {
+            crate::println!("  [bootchain] Предупреждение: {}", e);
+        }
+    }
 
+    bootprof::mark("bootchain done");
     bootlogo::set_status("initializing memory...");
+    // Инициализируем менеджер памяти (физический + виртуальный).
     mm::phys::init();
-    crate::serial_println!("[deix] T14: mm done ({} ms)", timer::uptime_ms());
     println!("  [mm] Physical page allocator: OK");
     mm::print_stats();
+    bootprof::mark("mm phys init");
 
-    // Полнодисковое шифрование (XTS-AES-256)
+    // Полнодисковое шифрование (XTS-AES-256). ЕДИНЫЙ ПАРОЛЬ: пароль учётной
+    // записи пользователя является ключом шифрования диска.
+    // При заводской настройке диск не зашифрован; первая настройка
+    // (создание первого аккаунта) ВКЛЮЧАЕТ шифрование. При
+    // последующих загрузках разблокировка происходит на экране входа.
     match crate::crypto_storage::is_encryption_enabled() {
         true => {
             crate::serial_println!("[crypto] Диск зашифрован (XTS-AES-256) — разблокировка при входе.");
@@ -260,65 +296,173 @@ pub extern "C" fn kernel_main() -> ! {
             crate::println!("  [crypto] Хранилище готово.");
         }
     }
-    crate::serial_println!("[deix] T15: crypto done ({} ms)", timer::uptime_ms());
 
-    // Модули ядра отложены: чтение 3 .kmod файлов с диска добавляет
-    // значительную задержку. Модули загружаются лениво при первом доступе.
-    module::mark_modules_pending();
-    crate::serial_println!("[deix] T16: modules deferred ({} ms)", timer::uptime_ms());
+
+    // Загружаем модули ядра (.kmod файлы) с ext2-диска.
+    // Модули расширяют функциональность ядра: сеть, графика, криптография.
+    // Если модуль не найден на диске — система продолжает работу без него.
+    bootprof::mark("crypto state check");
+    if update::pending() {
+        crate::println!("  [update] an update is waiting: kernel modules are not loaded, /system is about to be replaced.");
+    } else {
+        module::load_boot_modules();
+    }
+    bootprof::mark("kmod load");
+
+    // Snapshot the on-disk configuration before task scheduling. The kernel
+    // exposes bytes to authorized processes; it does not parse them here.
+    if !boot_config::init() {
+        crate::serial_println!("[boot-config] /system/etc/init.deix unavailable or too large");
+    }
 
     // GDT/TSS ставим ПЕРВЫМИ: планировщик кладёт в начальный кадр задачи
+    // SS=0x10 (kernel data), а в GDT загрузчика есть только null и
+    // kernel code — без полной GDT первое же переключение даёт #GP.
     usermode::init();
-    // selftest отложен: переход в Ring 3 и возврат добавляют задержку.
-    usermode::mark_selftest_pending();
-    crate::serial_println!("[deix] T17: usermode done ({} ms)", timer::uptime_ms());
 
     // ПЛАНИРОВЩИК: включаем вытесняющую многозадачность.
     sched::start();
-    crate::serial_println!("[deix] T18: sched done ({} ms)", timer::uptime_ms());
+    if !service_rpc::start_worker() {
+        crate::serial_println!("[service-rpc] worker unavailable; service requests will fail");
+    }
+    if option_env!("DEIX_TEST_ADDRESS_SPACE") == Some("1") {
+        if crate::vfs::read_file("/system/etc/init.deix")
+            .map_or(false, |script| script.as_slice() == crate::init_parser::INIT_DEIX_SCRIPT.as_bytes()) {
+            crate::serial_println!("[vm-test] PASS: system init configuration matches fallback");
+        } else {
+            crate::serial_println!("[vm-test] FAIL: system init configuration mismatch");
+        }
+        if sched::address_space_selftest() {
+            crate::serial_println!("[vm-test] PASS: private CR3 switched between tasks");
+        } else {
+            crate::serial_println!("[vm-test] FAIL: private CR3 test");
+        }
+        if sched::ring3_address_space_selftest() {
+            crate::serial_println!("[vm-test] PASS: CPL3 private pages and kernel access fault");
+        } else {
+            crate::serial_println!("[vm-test] FAIL: CPL3 isolation test");
+        }
+        if sched::private_ipc_selftest() {
+            crate::serial_println!("[vm-test] PASS: IPC exchanged between isolated processes");
+        } else {
+            crate::serial_println!("[vm-test] FAIL: isolated process IPC exchange");
+        }
+        if sched::managed_service_selftest() {
+            crate::serial_println!("[vm-test] PASS: live managed service reconciled without duplication");
+        } else {
+            crate::serial_println!("[vm-test] FAIL: managed service reconciliation");
+        }
+        if sched::private_elf_selftest() {
+            crate::serial_println!("[vm-test] PASS: system VFS ELF executed in private CPL3");
+        } else {
+            crate::serial_println!("[vm-test] FAIL: system VFS ELF execution");
+        }
+    }
+    usb2::host::init();
+    bootprof::mark("usermode+sched start");
 
-    // DeiX Security Subsystem (Ring 0 / Vault)
-    partition_map::mark_validation_pending();
-    init_parser::mark_report_pending();
-    security_monitor::mark_selfcheck_pending();
+    // Самопроверки sched/ring3 из загрузки УБРАНЫ: они своё отработали
+    // (результаты зафиксированы в REFACTOR_REPORT.md), а kernel.bin
+    // упёрся в потолок 572 КиБ — буфер загрузчика на 0x11000 граничит
+    // с видеопамятью VGA. Запустить вручную: 'threads test'.
+
+    // DeiX Security Subsystem (Ring 0 / Vault): проверка карты разделов
+    // /system (EROFS RO) + /userdata (EXT2 RW) и разбор скрипта init.deix
+    // процессом PID 1 (Dinit).
+    partition_map::validate_partition_map_report();
+    bootprof::mark("partition map validate");
+    init_parser::boot_report(init_parser::INIT_DEIX_SCRIPT);
+    security_monitor::boot_selfcheck();
+    bootprof::mark("init script + security selfcheck");
     crate::dinit::init();
-    crate::serial_println!("[deix] T19: dinit done ({} ms)", timer::uptime_ms());
+    bootprof::mark("dinit init");
+    crate::serial_println!("[deix] Dinit (PID 1, Ring 0) запущен");
 
-    // Контрольный список загрузки
+    // Nano-Core: нанослой ядра — DAG зависимостей, heartbeat-мониторинг,
+    // IPC-шина. Запускается ПОВЕРХ dinit (PID 1 занят); использует задачи
+    // ядра (sched) и процесс-менеджер (process) для реальных процессов.
+    crate::nanocore::run(crate::nanocore::orchestrator::RunMode::Normal);
+    bootprof::mark("nanocore init + boot chain");
+    crate::serial_println!("[deix] Nano-Core запущен (dag/heartbeat/ipc)");
+
+    // ВНИМАНИЕ: autostart::run() ПЕРЕНЕСЁН за экран входа (см. ниже).
+    // Раньше он выполнялся здесь — до аутентификации, и любой, кто мог
+    // записать AUTOSTART.CFG, получал исполнение команд в обход входа
+    // (например, строкой "gpu mode 800x600" можно было увести систему
+    // в графику и не увидеть логин вовсе). Это дыра в безопасности.
+
+    // Контрольный список загрузки: каждая строка — реальная проверка
+    // подсистемы, сбой регистрируется в журнале со своим кодом DX-*.
     diag::boot::screen(net_ok, audio_ok, gpu_ok);
+    bootprof::mark("diag boot screen");
 
+    // Если прошлая сессия завершилась отказом ядра (дамп в сырых секторах,
+    // LBA 2048), сообщаем об этом до входа. Плановая перезагрузка дампа
+    // не оставляет и диалога не вызывает.
     diag::cli::announce_previous_failure();
 
     bootlogo::set_status("system ready");
+    bootprof::mark("system ready, waiting at login");
 
-    crate::serial_println!("[deix] T20: before loginui ({} ms)", timer::uptime_ms());
+    // Экран входа — до первого запуска создаёт первый аккаунт, при
+    // последующих запусках требует ввод логина/пароля (сверяется с
+    // солёным SHA-256 хэшем, хранящимся на ext2 — см. auth.rs). Реальный
+    // пароль нигде не сохраняется на диске в открытом виде.
+    // Графический вход сменяет лого (рисуют в один framebuffer).
+    if !vbe::using_bios_framebuffer() { vgaglobal::set_boot_quiet(false); }
+    if !renderer::has_active_framebuffer() {
+        vgaglobal::with_writer(|w| w.clear_screen());
+    }
     let username = match loginui::run() {
         Some(name) => {
-            loginui::back_to_text();
+            // ОБЯЗАТЕЛЬНО возвращаем текстовый режим: иначе графика
+            // остаётся на мониторе, а CLI пишет в невидимый буфер —
+            // это и выглядело как "картинка не пропадает".
+            if !vbe::using_bios_framebuffer() { loginui::back_to_text(); }
             crate::println!("Welcome to DeiX, {}!", name);
             name
         }
         None => auth::run_login_screen(),
     };
-    crate::serial_println!("[deix] T21: loginui done ({} ms)", timer::uptime_ms());
-
+    bootprof::mark("login finished (includes the time the user spent typing)");
+    bootchain::finish();
+    update::run_apply_mode();
     cli::set_current_user(&username);
     let uid = if username == "root" { 0 } else { 1000 };
+    if !session_snapshot::publish_authenticated(uid, &username, timer::uptime_ms()) {
+        crate::serial_println!("[session] authenticated login cannot be represented in private ABI");
+    }
+    if option_env!("DEIX_TEST_ADDRESS_SPACE") == Some("1") {
+        if sched::session_snapshot_selftest(uid, &username) {
+            crate::serial_println!("[vm-test] PASS: authenticated session snapshot");
+        } else {
+            crate::serial_println!("[vm-test] FAIL: authenticated session snapshot");
+        }
+    }
     if let Some(dinit) = crate::dinit::DINIT.lock().as_mut() {
         dinit.register_user(uid, &username);
     }
 
-    // Профиль пользователя
+    // Все записи первого входа (профиль, журналы, каталоги, autostart) идут
+    // одним пакетом: кеш диска сбрасывается один раз в конце, а не после
+    // каждой мелкой операции (каждый сброс — fsync образа на хосте).
+    let first_login_writes = ata::FlushBatch::begin();
+
+    // Профиль пользователя: /userdata/home/<имя>/{files,configs}.
     if let Err(e) = userfs::init_profile(&username) {
         crate::println!("  [userfs] профиль не создан: {}", e.message());
     }
-    crate::serial_println!("[deix] T22: userfs done ({} ms)", timer::uptime_ms());
 
-    // /userdata доступен — подключаем постоянные журналы
+    // /userdata доступен (и расшифрован, если включено шифрование) —
+    // подключаем постоянные журналы и сбрасываем в них всё, что накопил
+    // кольцевой буфер с начала загрузки. События до этой точки не теряются.
+    bootprof::mark("user profile init");
     diag::storage_ready();
+    bootprof::mark("diag storage_ready");
     crate::serial_println!("[deix] J: storage_ready done ({} ms)", timer::uptime_ms());
 
-    // Канонический layout /userdata
+    // Канонический layout /userdata: недостающие каталоги создаются
+    // идемпотентно (mkdir_p) при каждом входе.
     for d in [
         "/userdata/home", "/userdata/config", "/userdata/apps", "/userdata/packages",
         "/userdata/downloads", "/userdata/cache", "/userdata/update", "/userdata/log",
@@ -326,19 +470,46 @@ pub extern "C" fn kernel_main() -> ! {
         let _ = vfs::mkdir(d);
     }
 
-    // autostart.cfg — ленивая инициализация
-    autostart::ensure_default_deferred();
+    // Базовый /userdata/config/autostart.cfg — создаём при первом входе.
+    autostart::ensure_default();
+    bootprof::mark("userdata dirs + autostart defaults");
+    drop(first_login_writes);
+    bootprof::mark("first login writes flushed");
     crate::serial_println!("[deix] K: autostart ensure_default done ({} ms)", timer::uptime_ms());
 
-    // Автозапуск после входа
+    // Автозапуск ТОЛЬКО после успешного входа: команды выполняются от
+    // имени вошедшего пользователя, а не анонимно до аутентификации.
     autostart::run();
+    bootprof::mark("autostart run");
     crate::serial_println!("[deix] L: autostart run done ({} ms)", timer::uptime_ms());
 
-    // Звук отложен: play_ui ждёт completion синхронно, что добавляет ~1.7s
-    sound::play_ui_async(sound::UiSound::Startup);
-    crate::serial_println!("[deix] M: startup sound queued ({} ms)", timer::uptime_ms());
+    // UI-звуки (PC speaker, src/sound.rs; файлы *.dps в /system/media/audio/ui —
+    // если в образе их нет, просто играем в тишине, как раньше).
+    // Загрузка шла с USB-флешки (RAM-диск) — сигнал «носитель подключён»,
+    // затем общий стартовый сигнал «система готова». Играет отдельная
+    // задача: звук идёт секунды, и ждать его до приглашения незачем.
+    if sched::spawn("boot-sound", boot_sound_task).is_none() {
+        boot_sound_task();
+    }
 
+    bootprof::mark("boot sound + cli prompt");
+    if vbe::using_bios_framebuffer() {
+        // Firmware mode cannot be changed after leaving BIOS. Keep the
+        // active scanout; do not program Bochs/VGA ports on real hardware.
+        crate::serial_println!("[desktop] starting BIOS framebuffer desktop");
+        loop { ui::run_desktop_session(|_, _| false); }
+    }
     cli::run();
+}
+
+/// Стартовые UI-звуки; выполняется в фоновой задаче планировщика.
+extern "C" fn boot_sound_task() {
+    if crate::ramdisk::is_active() {
+        let _ = sound::play_ui(sound::UiSound::UsbConnect);
+    }
+    let _ = sound::play_ui(sound::UiSound::Startup);
+    let _ = sound::play_ui(sound::UiSound::Welcome);
+    crate::serial_println!("[deix] M: startup sound done ({} ms)", timer::uptime_ms());
 }
 
 /// Полный сброс глобальных структур состояния (.data/.bss) перед переносом

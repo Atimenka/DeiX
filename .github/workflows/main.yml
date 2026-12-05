@@ -50,6 +50,7 @@ jobs:
         uses: dtolnay/rust-toolchain@nightly
         with:
           components: rust-src, llvm-tools-preview
+          targets: x86_64-unknown-none
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
@@ -57,11 +58,134 @@ jobs:
           workspaces: "."
           cache-on-failure: true
 
+      - name: USB HID boot mouse report parser tests
+        run: |
+          rustc --edition=2021 --test src/usb_hid_mouse.rs -o /tmp/deix-usb-hid-test
+          /tmp/deix-usb-hid-test
+
+      - name: USB 2.0 descriptor and EHCI layout tests
+        run: |
+          rustc --edition=2021 --test tools/usb2_layout_tests.rs -o /tmp/deix-usb2-tests
+          /tmp/deix-usb2-tests
+
+      - name: PS/2 raw scan-set 2 tests
+        run: |
+          rustc --edition=2021 --test src/ps2_set2.rs -o /tmp/deix-ps2-set2-tests
+          /tmp/deix-ps2-set2-tests
+
+      - name: NVIDIA PCI resource decoding tests
+        run: |
+          rustc --edition=2021 --test src/nvidia_probe.rs -o /tmp/deix-nvidia-probe-tests
+          /tmp/deix-nvidia-probe-tests
+
+      - name: Service dependency and manifest tests
+        run: |
+          rustc --edition=2021 --test tools/nanocore_policy_tests.rs -o /tmp/deix-nanocore-policy-tests
+          /tmp/deix-nanocore-policy-tests
+
+      - name: ELF loader validation tests
+        run: |
+          gcc -nostdlib -nostartfiles -static-pie -fPIE -Os -Wl,--build-id=none -Wl,-z,noseparate-code -o /tmp/deix-test.elf tools/linux_hello.c
+          rustc --edition=2021 --test tools/elf_loader_tests.rs -o /tmp/deix-elf-tests
+          DEIX_TEST_ELF=/tmp/deix-test.elf /tmp/deix-elf-tests
+
+      - name: Private page table construction tests
+        run: |
+          rustc --edition=2021 --test tools/address_space_tests.rs -o /tmp/deix-address-space-tests
+          /tmp/deix-address-space-tests
+
+      - name: Process termination mapping tests
+        run: |
+          rustc --edition=2021 --test tools/process_lifecycle_tests.rs -o /tmp/deix-process-tests
+          /tmp/deix-process-tests
+
+      - name: Process heartbeat mechanism tests
+        run: |
+          rustc --edition=2021 --test src/process_heartbeat.rs -o /tmp/deix-process-heartbeat-tests
+          /tmp/deix-process-heartbeat-tests
+
+      - name: Authenticated session snapshot tests
+        run: |
+          rustc --edition=2021 --test tools/session_snapshot_tests.rs -o /tmp/deix-session-tests
+          /tmp/deix-session-tests
+
+      - name: Boot configuration parser tests
+        run: |
+          rustc --edition=2021 --test tools/init_config_tests.rs -o /tmp/deix-init-config-tests
+          /tmp/deix-init-config-tests
+
+      - name: Boot configuration snapshot tests
+        run: |
+          rustc --edition=2021 --test tools/boot_config_tests.rs -o /tmp/deix-boot-config-tests
+          /tmp/deix-boot-config-tests
+
+      - name: Service request queue tests
+        run: |
+          rustc --edition=2021 --test tools/service_rpc_tests.rs -o /tmp/deix-service-rpc-tests
+          /tmp/deix-service-rpc-tests
+
+      - name: Process IPC queue tests
+        run: |
+          rustc --edition=2021 --test tools/process_ipc_tests.rs -o /tmp/deix-process-ipc-tests
+          /tmp/deix-process-ipc-tests
+
+      - name: Dinit service lifecycle policy tests
+        run: |
+          rustc --edition=2021 --test tools/dinit_service_tests.rs -o /tmp/deix-dinit-tests
+          /tmp/deix-dinit-tests
+
+      - name: Nano-Core IPC safety tests
+        run: |
+          rustc --edition=2021 --test tools/ipc_tests.rs -o /tmp/deix-ipc-tests
+          /tmp/deix-ipc-tests
+
+      - name: USB boot keyboard tests
+        run: |
+          rustc --edition=2021 --test tools/usb_keyboard_tests.rs -o /tmp/deix-usb-keyboard-tests
+          /tmp/deix-usb-keyboard-tests
+
+      - name: Mouse button source and hotplug tests
+        run: |
+          rustc --edition=2021 --test src/mouse_buttons.rs -o /tmp/deix-mouse-buttons-tests
+          /tmp/deix-mouse-buttons-tests
+
+      - name: Relative mouse speed tests
+        run: |
+          rustc --edition=2021 --test src/mouse_speed.rs -o /tmp/deix-mouse-speed-tests
+          /tmp/deix-mouse-speed-tests
+
+      - name: Renderer window clipping tests
+        run: |
+          rustc --edition=2021 --test tools/renderer_clip_tests.rs -o /tmp/deix-renderer-clip-tests
+          /tmp/deix-renderer-clip-tests
+
       # ---------- 4. Сборка ----------
       - name: Run build.sh
-        run: bash ./build.sh
+        run: |
+          set -o pipefail
+          bash ./build.sh 2>&1 | tee /tmp/build_log.txt
         env:
           RUST_BACKTRACE: "1"
+          DEIX_TEST_ADDRESS_SPACE: "1"
+
+      - name: Dump build log (diagnostics)
+        if: always()
+        run: |
+          LOG=/tmp/build_log.txt
+          if [ -f "$LOG" ]; then
+            SIZE=$(wc -c < "$LOG")
+            if ! grep -q "Готово! Образ диска" "$LOG" 2>/dev/null; then
+              ERRORS=$(grep -aE "ОШИБКА|error\[E[0-9]+\]|^error:|^warning: unused|E[0-9]+:" "$LOG" | head -25 | tr '\n' '~' | sed 's/~*$//')
+              echo "::error::BUILD FAILED::build.sh завершился с ошибкой. Лог: $SIZE байт."
+              echo "::error::BUILD ERRORS::$ERRORS"
+              echo "## Build log (full)" >> "$GITHUB_STEP_SUMMARY"
+              cat "$LOG" >> "$GITHUB_STEP_SUMMARY" 2>&1 || true
+            else
+              echo "::warning::BUILD OK::build.sh завершился успешно ($SIZE байт)"
+            fi
+          else
+            echo "::warning::NO LOG::build_log.txt не найден"
+          fi
 
       # ---------- 5. Проверка артефактов ----------
       - name: Verify artifacts
@@ -69,6 +193,9 @@ jobs:
           set -e
           echo "== build/ =="
           ls -lh build/
+          echo "Diagnostic symbol near reported RIP 0x19edca (addresses vary by build):"
+          addr2line -f -C -e build/kernel.elf 0x19edca || true
+          nm -n build/kernel.elf | awk '$1 <= "000000000019edca" {line=$0} END {print line}'
           for f in deix_disk.img kernel.bin boot_sector.bin stage2.bin ramboot.bin SHA256SUMS; do
             test -f "build/$f" || { echo "Нет build/$f"; exit 1; }
           done
@@ -112,6 +239,107 @@ jobs:
           path: /tmp/qemu_scenario.log
           if-no-files-found: ignore
           retention-days: 7
+
+      # ---------- 7b. Регрессия: загрузка с USB/Ventoy (без ATA-диска) ----------
+      # Проверяет путь, по которому загрузчик (ramboot) заполняет RAM-диск
+      # (весь образ в 0x4000000), а ядро читает разделы из памяти — это
+      # сценарий загрузки с флешки/Ventoy, где нет аппаратного ATA.
+      - name: QEMU scenario - boot from USB (no ATA disk, RAM-disk path)
+        timeout-minutes: 15
+        run: |
+          # Релизная копия создана до QEMU-тестов и не содержит их аккаунтов.
+          cp build/deix-*-x86_64.img /tmp/deix-usb-factory.img
+          DEIX_USB_IMAGE=/tmp/deix-usb-factory.img python3 tools/qemu_scenario_usb.py
+
+      - name: Upload USB scenario log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-scenario-usb-log
+          path: /tmp/qemu_scenario_usb.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: QEMU laptop-like USB boot with AHCI and HDA
+        timeout-minutes: 5
+        run: |
+          DEIX_USB_IMAGE=/tmp/deix-usb-factory.img python3 tools/qemu_laptop_smoke.py
+
+      - name: Upload laptop-like boot log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-laptop-smoke-log
+          path: /tmp/qemu_laptop_smoke.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: QEMU text boot artwork and PS/2 keyboard
+        timeout-minutes: 5
+        run: DEIX_USB_IMAGE=/tmp/deix-usb-factory.img python3 tools/qemu_keyboard_text_test.py
+
+      - name: Upload text keyboard test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-keyboard-text-log
+          path: /tmp/qemu_keyboard_text.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: QEMU BIOS VBE non-Bochs graphics
+        timeout-minutes: 5
+        run: DEIX_USB_IMAGE=/tmp/deix-usb-factory.img python3 tools/qemu_bios_vbe_test.py
+
+      - name: QEMU BIOS VBE HD selection
+        timeout-minutes: 5
+        run: DEIX_USB_IMAGE=/tmp/deix-usb-factory.img python3 tools/qemu_bios_hd_test.py
+
+      - name: Upload BIOS VBE graphics log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-bios-vbe-log
+          path: /tmp/qemu_bios_vbe.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: QEMU PS/2 mouse cursor
+        timeout-minutes: 5
+        run: DEIX_USB_IMAGE=/tmp/deix-usb-factory.img python3 tools/qemu_ps2_mouse_test.py
+
+      - name: Upload PS/2 mouse log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-ps2-mouse-log
+          path: /tmp/qemu_ps2_mouse.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: QEMU EHCI USB keyboard without PS/2
+        run: DEIX_USB_IMAGE=/tmp/deix-usb-factory.img python3 tools/qemu_ehci_keyboard_test.py
+
+      - name: QEMU EHCI USB mouse
+        timeout-minutes: 5
+        run: |
+          DEIX_USB_IMAGE=/tmp/deix-usb-factory.img python3 tools/qemu_ehci_mouse_test.py
+          DEIX_USB_IMAGE=/tmp/deix-usb-factory.img DEIX_EHCI_USB_BOOT=1 python3 tools/qemu_ehci_mouse_test.py
+
+      - name: Upload EHCI mouse log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-ehci-mouse-log
+          path: /tmp/qemu_ehci_mouse.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: QEMU input with COM1 absent
+        timeout-minutes: 5
+        run: |
+          DEIX_USB_IMAGE=/tmp/deix-usb-factory.img python3 tools/qemu_no_uart_input_test.py
+          DEIX_USB_IMAGE=/tmp/deix-usb-factory.img DEIX_USB_MOUSE=1 python3 tools/qemu_no_uart_input_test.py
 
       # ---------- 8. Регрессия: установка на второй диск ----------
       - name: QEMU install test - install to slave disk and boot from it

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Аккаунт — DeiX OS</title>
-  <meta name="theme-color" content="#0b0b0c">
+  <meta name="theme-color" content="#109793">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <script src="/theme.js"></script>
   <link rel="preload" href="/vendor/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -156,6 +156,7 @@
               <label>Текущий пароль <input id="pw-current" type="password" autocomplete="current-password" required></label>
               <label>Новый пароль (от 8 символов) <input id="pw-next" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
               <label>Повторите новый пароль <input id="pw-next2" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+              <label id="pw-code-label" hidden><span id="pw-code-text">Код из приложения 2FA</span> <input id="pw-code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="······" aria-label="Код 2FA" required></label>
               <div><button class="btn primary" type="submit">Сменить пароль</button></div>
             </form>
             <div class="result" id="pw-result" hidden></div>
@@ -164,14 +165,14 @@
 
         <section class="tabpane" data-pane="sync" hidden>
           <div class="panel">
-            <h3>Синхронизация настроек</h3>
-            <p class="hint">Настройки рабочего стола синхронизируются между устройствами. В DeiX выполните <code>cloud sync</code> для отправки текущих настроек и <code>cloud pull</code> для загрузки сохранённых.</p>
+            <h3 id="sync-title">Синхронизация настроек</h3>
+            <p class="hint" id="sync-hint">Настройки рабочего стола синхронизируются между устройствами. В DeiX выполните <code>cloud sync</code> для отправки текущих настроек и <code>cloud pull</code> для загрузки сохранённых.</p>
             <div id="sync-content"></div>
           </div>
 
           <div class="panel">
             <h3>Общий буфер обмена</h3>
-            <p class="hint">Текст между устройствами. В DeiX: <code>cloud clip set "текст"</code> для отправки, <code>cloud clip get</code> для получения.</p>
+            <p class="hint" id="clip-hint">Текст между устройствами. В DeiX: <code>cloud clip set "текст"</code> для отправки, <code>cloud clip get</code> для получения.</p>
             <div class="row-gap">
               <textarea id="clip-text" rows="3" maxlength="4000" placeholder="Текст буфера обмена…" aria-label="Текст буфера обмена"></textarea>
             </div>

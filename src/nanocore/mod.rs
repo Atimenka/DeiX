@@ -1,53 +1,52 @@
-//! Nano-Core — разбитый Stage 2 для сверхбыстрой загрузки.
+//! Nano-Core — нанослой ядра DeiX.
 //!
-//! Вместо монолита Boot chain загружает крошечный оркестратор (~50 КБ),
-//! который параллельно поднимает десятки строго именованных изолированных
-//! процессов (Nano-Threads). Каждый процесс запускается только когда его
-//! зависимости готовы (DAG-граф), логирует свои действия и завершается
-//! или переходит в режим ожидания.
+//! Реализация, написанная с нуля для релиза 3.0:
+//! - **dag** — граф зависимостей boot-этапов и служб (топологические
+//!   волны, проверка циклов);
+//! - **manifests** — текстовые описания служб;
+//! - **heartbeat** — трекер живости служб с дедлайнами и счётчиками;
+//! - **ipc** — встроенная кольцевая IPC-шина между службами;
+//! - **log** — структурированный журнал (serial + diag + IPC);
+//! - **orchestrator** — загрузка служб в порядке DAG и мониторинг;
+//! - **cli** — встроенные команды `nc` / `nc-status` / `nc-boot`.
 //!
-//! ## Архитектура
-//!
-//! ```text
-//! Boot chain → Nano-Core Orchestrator (PID 1)
-//!   ├── DAG manifest (50 процессов)
-//!   ├── drv-*   (10 — драйверы)
-//!   ├── fs-*    (8  — файловая система)
-//!   ├── sec-*   (6  — безопасность)
-//!   ├── mem-*   (4  — память)
-//!   ├── net-*   (4  — сеть)
-//!   ├── log-*   (6  — логирование)
-//!   ├── sys-*   (6  — системные)
-//!   ├── ui-*    (4  — интерфейс)
-//!   └── svc-*   (2  — фоновые)
-//! ```
-//!
-//! ## Ключевые API
-//!
-//! * [`Orchestrator`] — дирижёр: spawn, monitor, restart, log.
-//! * [`manifest::ProcessManifest`] — описание одного процесса.
-//! * [`dag::Dag`] — граф зависимостей (topological sort, waves).
-//! * [`process::NanoThread`] — состояние одного процесса.
-//! * [`heartbeat::HeartbeatTracker`] — мониторинг живости.
-//! * [`ipc::IpcRing`] — IPC-шина (shared memory + ring buffer).
-//! * [`log`] — система логирования (ring → serial → disk).
-//! * [`cli`] — `nanocore status/logs/trace/restart/graph`.
-//! * [`manifests`] — 50 встроенных манифестов.
+//! Нano-кора не заменяет dinit/process/sched — она работает
+//! ПОВЕРХ них: запускается после `dinit::init()`, использует
+//! `sched::spawn` для задач ядра и `process::spawn` для реальных
+//! процессов, сохраняет единый журнал через `diag`.
 
+pub mod cli;
 pub mod dag;
 pub mod heartbeat;
-pub mod cli;
 pub mod ipc;
 pub mod log;
-pub mod manifest;
 pub mod manifests;
 pub mod orchestrator;
-pub mod process;
 
-pub use orchestrator::Orchestrator;
-pub use orchestrator::BootPhase;
-pub use orchestrator::RunMode;
-pub use orchestrator::ORCHESTRATOR_PID;
-pub use orchestrator::boot;
-pub use orchestrator::init_global;
-pub use orchestrator::with_orchestrator;
+/// Запустить нано-кору: инициализация + boot-цепочка + monitor.
+///
+/// Вызывается из `kernel_main` после `dinit::init()`.
+pub fn run(mode: orchestrator::RunMode) {
+    if !orchestrator::init(mode) {
+        log::error("nanocore init failed (dag cycle)");
+        return;
+    }
+    orchestrator::boot_chain();
+    // Запуск monitor'а — его задача продолжает жить после возврата.
+    log::info("nanocore started");
+}
+
+/// Остановить нано-кору (остановить все запущенные службы).
+pub fn stop() {
+    {
+        let mut orch = orchestrator::ORCHESTRATOR.lock();
+        for job in orch.jobs.iter_mut() {
+            if job.running {
+                job.running = false;
+                job.stop_reason = Some(alloc::string::String::from("stopped by nc stop"));
+            }
+        }
+        orch.phase = orchestrator::BootPhase::Complete;
+    }
+    log::info("nanocore stopped");
+}

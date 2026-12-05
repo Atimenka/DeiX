@@ -260,27 +260,6 @@ impl Dinit {
         self.supervisor_ticks += 1;
         let now = crate::timer::uptime_ms();
 
-        // 0. Heartbeat нанокласа: если нанокор не отвечает, это критическая
-        //    ошибка — весь граф загрузки (DAG) не может продолжаться.
-        if !crate::nanocore::heartbeat() {
-            crate::diag::critical_with(
-                crate::diag::ErrorCode::new(crate::diag::Subsystem::Nanocore, 1),
-                crate::diag::Action::Reboot,
-                &alloc::format!("nanocore: heartbeat failed — нанокор не отвечает"),
-            );
-            // Попытка перезапуска нанокласа (только для тестирования).
-            crate::nanocore::restart();
-        }
-
-        // 1. Проверка DAG-загрузки: нанокор должен быть готов к продолжению.
-        if let Err(e) = crate::nanocore::dag_load_check() {
-            crate::diag::error_with(
-                crate::diag::ErrorCode::new(crate::diag::Subsystem::Nanocore, 2),
-                crate::diag::Action::DegradeSubsystem,
-                &alloc::format!("nanocore: DAG-загрузка невозможна: {}", e),
-            );
-        }
-
         // Актуализация состояния встроенных служб по живости их подсистем
         // (например, net_daemon активируется после инициализации адаптера).
         for (name, desc) in self.services.iter_mut() {
@@ -314,6 +293,7 @@ impl Dinit {
             if !dead {
                 continue;
             }
+            self.namespace.detach_process(pid);
             let exit_code = crate::process::info(pid).ok().and_then(|i| i.exit_code).unwrap_or(-1);
 
             // Штатное завершение (код 0) при политике без принудительного
@@ -398,6 +378,11 @@ impl Dinit {
                     );
                 }
                 Err(e) => {
+                    // A failed launch consumes an attempt too: otherwise a missing
+                    // image is retried forever on every supervisor tick.
+                    if let Some(desc) = self.services.get_mut(&name) {
+                        desc.mark_crashed(-1, now);
+                    }
                     crate::diag::error(
                         crate::diag::ErrorCode::new(crate::diag::Subsystem::Dinit, 1),
                         &alloc::format!("dinit: служба {} не перезапущена: {}", name, e),
@@ -408,28 +393,33 @@ impl Dinit {
 
         // 2. Обработка очереди сигналов ликвидации от Security Monitor
         while let Some(kill) = self.security.kill_signals.pop() {
-            crate::diag::critical_with(
-                crate::diag::ErrorCode::new(crate::diag::Subsystem::Security, 5),
-                crate::diag::Action::TerminateProcess,
-                &alloc::format!("security: ликвидация pid {} — {}", kill.pid, kill.reason),
-            );
-            crate::serial_println!("[dinit:security] ИСПОЛНЕНИЕ: {}", kill.describe());
-            self.audit.record(
-                now,
-                kill.pid,
-                0,
-                AuditOp::KillDispatched,
-                &kill.reason,
-                AuditResult::Terminated,
-                "Ликвидация вредоносного процесса",
-            );
-            // Ликвидация в планировщике ядра
-            crate::sched::terminate(kill.pid as usize);
-
-            // Обновление состояния службы, если этот PID принадлежал ей
-            for (_, desc) in self.services.iter_mut() {
-                if desc.pid == Some(kill.pid) {
-                    desc.mark_crashed(kill.signal, now);
+            // The signal carries a PID, not a scheduler slot. Resolve through
+            // the process manager so only the target's task is terminated.
+            match crate::process::kill(kill.pid, kill.signal) {
+                Ok(()) => {
+                    crate::diag::critical_with(
+                        crate::diag::ErrorCode::new(crate::diag::Subsystem::Security, 5),
+                        crate::diag::Action::TerminateProcess,
+                        &alloc::format!("security: ликвидация pid {} — {}", kill.pid, kill.reason),
+                    );
+                    self.audit.record(now, kill.pid, 0, AuditOp::KillDispatched,
+                        &kill.reason, AuditResult::Terminated, "Процесс остановлен");
+                    let mut managed = false;
+                    for desc in self.services.values_mut() {
+                        if desc.pid == Some(kill.pid) {
+                            desc.mark_crashed(kill.signal, now);
+                            managed = true;
+                        }
+                    }
+                    if managed {
+                        self.namespace.detach_process(kill.pid);
+                        let _ = crate::process::reap(kill.pid);
+                    }
+                }
+                Err(e) => {
+                    self.audit.record(now, kill.pid, 0, AuditOp::KillDispatched,
+                        &kill.reason, AuditResult::Failed, "Процесс не остановлен");
+                    crate::serial_println!("[dinit:security] PID {} не остановлен: {}", kill.pid, e.message());
                 }
             }
         }
@@ -483,6 +473,22 @@ impl Dinit {
         if binary_path.is_empty() {
             return Err(String::from("у службы не задан путь к бинарнику"));
         }
+        // A surviving service may outlive a rebuilt supervisor. Adopt only
+        // an active process that was explicitly registered under this service
+        // identity and still matches the configured image and privileges.
+        if let Some(existing) = crate::process::managed_process(name) {
+            if existing.state != crate::process::ProcessState::Running {
+                return Err(String::from("служба уже запускается"));
+            }
+            let compatible = self.services.get(name).map_or(false, |desc|
+                desc.can_reconcile(&existing.image_path, existing.uid, existing.caps, crate::process::cap::SYSTEM));
+            if !compatible { return Err(String::from("существующая служба не совпадает с конфигурацией")); }
+            if let Some(desc) = self.services.get_mut(name) { desc.mark_started(existing.pid, now); }
+            self.namespace.attach_process(existing.pid);
+            self.audit.record(now, existing.pid, 0, AuditOp::ServiceSpawn, name, AuditResult::Allowed,
+                "Восстановлена привязка к работающей службе");
+            return Ok(existing.pid);
+        }
         if !crate::vfs::exists(&binary_path) {
             crate::diag::error_with(
                 crate::diag::ErrorCode::new(crate::diag::Subsystem::Dinit, 8),
@@ -502,7 +508,9 @@ impl Dinit {
             image_path: binary_path,
         };
 
-        let pid = crate::process::spawn(&req).map_err(|e| e.message())?;
+        // The process manager rejects a concurrent reservation even if a
+        // service appeared after the reconciliation snapshot above.
+        let pid = crate::process::spawn_managed(&req).map_err(|e| e.message())?;
 
         match crate::process::exec(pid) {
             Ok(()) => {}

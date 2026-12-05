@@ -8,7 +8,44 @@ document.getElementById('to-login').href = `${lp('/login')}?next=${encodeURIComp
   if (await fetchMe()) location.replace(next);
 })();
 
-const captchaReady = mountCaptcha(document.getElementById('captcha'));
+const token = new URLSearchParams(location.search).get('token') || '';
+if (token) history.replaceState(null, '', location.pathname);
+const requestForm = document.getElementById('request-form');
+const registerForm = document.getElementById('register-form');
+let captchaReady;
+if (token) {
+  requestForm.hidden = true;
+  (async () => {
+    try {
+      const data = await authApi({ action: 'registration_email', token });
+      document.getElementById('email').value = data.email;
+      registerForm.hidden = false;
+      captchaReady = mountCaptcha(document.getElementById('captcha'));
+    } catch (err) {
+      showResult(result, 'err', err.message);
+      requestForm.hidden = false;
+      mountRequest();
+    }
+  })();
+} else mountRequest();
+
+function mountRequest() {
+  const ready = mountCaptcha(document.getElementById('captcha-request'));
+  requestForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const captcha = await ready;
+    const button = document.getElementById('request-btn');
+    button.disabled = true;
+    try {
+      await authApi({ action: 'request_registration', email: document.getElementById('request-email').value,
+        website: document.getElementById('request-website').value, captcha: captcha.token() });
+      showResult(result, 'ok', tr('Письмо отправлено. Откройте ссылку, чтобы завершить регистрацию.'));
+    } catch (err) {
+      showResult(result, 'err', err.message);
+      captcha.reset();
+    } finally { button.disabled = false; }
+  });
+}
 
 const STRENGTH = [tr('Не короче 8 символов'), tr('Слабый пароль'), tr('Можно надёжнее'), tr('Хороший пароль'), tr('Отличный пароль')];
 
@@ -40,6 +77,7 @@ document.getElementById('register-form').addEventListener('submit', async (event
   try {
     const data = await authApi({
       action: 'register',
+      token,
       username: document.getElementById('username').value,
       email: document.getElementById('email').value,
       password,
@@ -47,11 +85,6 @@ document.getElementById('register-form').addEventListener('submit', async (event
       website: document.getElementById('website').value,
       captcha: captcha.token(),
     });
-    if (data.verification === 'sent') {
-      sessionStorage.setItem('deix-flash', tr('Аккаунт создан. Мы отправили письмо со ссылкой подтверждения.'));
-    } else if (data.verification === 'failed') {
-      sessionStorage.setItem('deix-flash', tr('Аккаунт создан, но письмо отправить не удалось: запросите его ещё раз в аккаунте.'));
-    }
     await unlockVault(data.user && data.user.id, password);
     location.assign(next);
   } catch (err) {

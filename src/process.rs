@@ -20,22 +20,22 @@
 //! [`notify_exit`]: завершение задачи помечает процесс завершённым, и
 //! Dinit может применить свою политику перезапуска.
 //!
-//! Запуск ELF-образов через планировщик ядра не поддерживается: кадры
-//! `sched::spawn_pid` создаются для Ring 0 (CS=0x08/SS=0x10), и выдавать
-//! такое исполнение за пользовательский процесс нельзя (DX-ELF-0009).
+//! Static PIE ELF processes use private page tables and a dedicated CPL3
+//! scheduler frame. Their syscall interface is still intentionally restricted.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::spinlock::SpinLock;
+use crate::spinlock::{SpinLock, IrqSpinLock};
 
 /// Максимум одновременно живых процессов.
 const MAX_PROCS: usize = 32;
 /// Максимум открытых дескрипторов на процесс.
 const MAX_FDS: usize = 16;
 
-//
+// ==================== Состояния и возможности ====================
+
 /// Состояние процесса.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessState {
@@ -85,6 +85,23 @@ pub mod cap {
     pub const MANAGE_SERVICES: u64 = 1 << 5;
     /// Установка пакетов.
     pub const INSTALL: u64 = 1 << 6;
+    /// Отправка сообщений другим процессам с включённым приёмом.
+    pub const IPC_SEND: u64 = 1 << 7;
+    /// Приём адресованных этому процессу сообщений.
+    pub const IPC_RECEIVE: u64 = 1 << 8;
+    /// Read the bounded boot-time /system/etc/init.deix snapshot.
+    pub const READ_BOOT_CONFIG: u64 = 1 << 9;
+    /// Send authenticated liveness heartbeats for this process only.
+    pub const HEARTBEAT: u64 = 1 << 10;
+    /// Permission to grant a bounded subset of the caller's own rights.
+    pub const DELEGATE_SERVICES: u64 = 1 << 11;
+    /// Submit bounded messages to the kernel diagnostic log.
+    pub const WRITE_LOG: u64 = 1 << 12;
+    /// Read the current authenticated local session identity.
+    pub const READ_SESSION: u64 = 1 << 13;
+    /// Only capabilities with implemented isolated-process interfaces are
+    /// currently delegable. Supervisor/installer authority is never delegated.
+    pub const DELEGABLE: u64 = IPC_SEND | IPC_RECEIVE | HEARTBEAT | READ_BOOT_CONFIG | WRITE_LOG;
     /// Полный набор для системных служб Dinit.
     pub const SYSTEM: u64 = READ_ANY
         | WRITE_USERDATA
@@ -95,7 +112,8 @@ pub mod cap {
         | INSTALL;
 }
 
-//
+// ==================== Файловые дескрипторы ====================
+
 /// Открытый дескриптор. Чтение/запись через дескриптор со смещением
 /// не реализованы, поэтому дескриптор хранит только путь и режим.
 #[derive(Debug, Clone)]
@@ -147,7 +165,8 @@ impl FdTable {
     }
 }
 
-//
+// ==================== Процесс ====================
+
 /// Процесс DeiX.
 pub struct Process {
     pub pid: u32,
@@ -162,14 +181,15 @@ pub struct Process {
     pub sched_id: Option<usize>,
     pub exit_code: Option<i32>,
     pub started_at_ms: u64,
+    heartbeat: Option<crate::process_heartbeat::Heartbeat>,
     /// Путь к образу, из которого процесс запущен.
     pub image_path: String,
+    /// Stable kernel-assigned service identity, absent for ordinary processes.
+    service_identity: Option<String>,
     /// Код последней ошибки процесса (значение `diag::ErrorCode`), 0 — ошибок не было.
     pub last_error_code: u32,
     /// Описание последней ошибки процесса.
     pub last_error: String,
-    /// Открытые IPC-каналы процесса (идентификаторы).
-    pub ipc_channels: Vec<u32>,
 }
 
 impl Process {
@@ -186,10 +206,11 @@ impl Process {
             sched_id: None,
             exit_code: None,
             started_at_ms: 0,
+            heartbeat: None,
             image_path: String::new(),
+            service_identity: None,
             last_error_code: 0,
             last_error: String::new(),
-            ipc_channels: Vec::new(),
         }
     }
 
@@ -206,15 +227,17 @@ impl Process {
     }
 }
 
-//
-static PROCS: SpinLock<[Process; MAX_PROCS]> = SpinLock::new([const { Process::blank(0) }; MAX_PROCS]);
-static NEXT_PID: SpinLock<u32> = SpinLock::new(2);
+// ==================== Таблица процессов ====================
+
+static PROCS: IrqSpinLock<[Process; MAX_PROCS]> = IrqSpinLock::new([const { Process::blank(0) }; MAX_PROCS]);
+static NEXT_PID: IrqSpinLock<u32> = IrqSpinLock::new(2);
 
 /// Ошибки менеджера процессов.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProcessError {
     TableFull,
     NotFound(u32),
+    AlreadyManaged(u32),
     BadImage(String),
     Vfs(String),
 }
@@ -224,6 +247,7 @@ impl ProcessError {
         match self {
             ProcessError::TableFull => String::from("таблица процессов заполнена"),
             ProcessError::NotFound(pid) => format!("процесс {} не найден", pid),
+            ProcessError::AlreadyManaged(pid) => format!("служба уже закреплена за процессом {}", pid),
             ProcessError::BadImage(e) => format!("образ не загружен: {}", e),
             ProcessError::Vfs(e) => format!("файловая система: {}", e),
         }
@@ -248,51 +272,127 @@ pub struct SpawnRequest {
 /// образа, потом задача планировщика. Если образ не загрузился,
 /// процесс не остаётся висеть в таблице.
 pub fn spawn(req: &SpawnRequest) -> Result<u32, ProcessError> {
+    spawn_inner(req, None)
+}
+
+/// Reserve a stable service identity atomically. This is a kernel-only
+/// mechanism, not a user-facing capability or a restart policy.
+pub fn spawn_managed(req: &SpawnRequest) -> Result<u32, ProcessError> {
+    if req.name.trim().is_empty() || req.name.len() > 128 {
+        return Err(ProcessError::BadImage(String::from("неверный идентификатор службы")));
+    }
+    spawn_inner(req, Some(req.name.as_str()))
+}
+
+fn spawn_inner(req: &SpawnRequest, service: Option<&str>) -> Result<u32, ProcessError> {
     let pid = {
         let mut next = NEXT_PID.lock();
         let pid = *next;
-        *next = next.wrapping_add(1);
+        *next = next.checked_add(1).ok_or(ProcessError::TableFull)?;
         pid
     };
-
-    let index = {
-        let mut table = PROCS.lock();
-        let idx = table.iter().position(|p| !p.state.occupies_slot() && p.state != ProcessState::Zombie);
-        let idx = idx.ok_or(ProcessError::TableFull)?;
-
-        let p = &mut table[idx];
-        *p = Process::blank(pid);
-        p.name = req.name.clone();
-        p.uid = req.uid;
-        p.parent = req.parent;
-        p.caps = req.caps;
-        p.cwd = if req.cwd.is_empty() { String::from("/userdata") } else { req.cwd.clone() };
-        p.state = ProcessState::Created;
-        p.started_at_ms = crate::timer::uptime_ms();
-        p.image_path = req.image_path.clone();
-        idx
-    };
-
-    // Регистрируем процесс в нанокоре — это делает нано-нити настоящими
-    // процессами с изоляцией адресного пространства.
-    crate::nanocore::register_process(pid);
-
-    // Стандартные дескрипторы: консоль на ввод и вывод.
-    {
-        let mut table = PROCS.lock();
-        if let Some(p) = table.get_mut(index) {
-            let _ = p.fds.alloc(Fd {
-                path: String::from("/dev/console"),
-                read_only: true,
-            });
-            let _ = p.fds.alloc(Fd {
-                path: String::from("/dev/console"),
-                read_only: false,
-            });
+    let mut table = PROCS.lock();
+    if let Some(service) = service {
+        if let Some(p) = table.iter().find(|p| p.state.occupies_slot()
+            && p.service_identity.as_deref() == Some(service)) {
+            return Err(ProcessError::AlreadyManaged(p.pid));
         }
     }
-
+    let idx = table.iter().position(|p| !p.state.occupies_slot() && p.state != ProcessState::Zombie)
+        .ok_or(ProcessError::TableFull)?;
+    let p = &mut table[idx];
+    *p = Process::blank(pid);
+    p.name = req.name.clone();
+    p.uid = req.uid;
+    p.parent = req.parent;
+    p.caps = req.caps;
+    p.cwd = if req.cwd.is_empty() { String::from("/userdata") } else { req.cwd.clone() };
+    p.state = ProcessState::Created;
+    p.started_at_ms = crate::timer::uptime_ms();
+    p.image_path = req.image_path.clone();
+    p.service_identity = service.map(String::from);
+    // Populate descriptors under the same lock as reservation: a concurrent
+    // kill/reap cannot recycle the slot between reservation and initialization.
+    let _ = p.fds.alloc(Fd { path: String::from("/dev/console"), read_only: true });
+    let _ = p.fds.alloc(Fd { path: String::from("/dev/console"), read_only: false });
     Ok(pid)
+}
+
+/// Small allocation-free snapshot for the capability-checked process ABI.
+/// Empty and reaped slots are not process identities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessStatusSnapshot {
+    pub pid: u32,
+    pub state: ProcessState,
+    pub exit_code: Option<i32>,
+}
+pub fn status_snapshot(pid: u32) -> Option<ProcessStatusSnapshot> {
+    let table = PROCS.lock();
+    let p = table.iter().find(|p| p.pid == pid && !matches!(p.state, ProcessState::Empty | ProcessState::Reaped))?;
+    Some(ProcessStatusSnapshot { pid: p.pid, state: p.state, exit_code: p.exit_code })
+}
+
+/// Snapshot of a managed identity for supervisor reconciliation. Zombies
+/// are intentionally excluded; they cannot block a replacement from starting.
+#[derive(Debug, Clone)]
+pub struct ManagedProcess {
+    pub pid: u32,
+    pub state: ProcessState,
+    pub image_path: String,
+    pub uid: u32,
+    pub caps: u64,
+}
+/// Fixed-size, allocation-free identity snapshot, taken under one table lock.
+/// A path too long for the ABI is rejected rather than silently truncated.
+pub const MANAGED_PATH_MAX: usize = 256;
+#[derive(Debug, Clone)]
+pub struct ManagedSnapshot {
+    pub pid: u32, pub state: ProcessState, pub uid: u32, pub caps: u64,
+    pub path_len: usize, pub path: [u8; MANAGED_PATH_MAX],
+}
+pub fn managed_snapshot(service: &str) -> Result<Option<ManagedSnapshot>, ()> {
+    let table = PROCS.lock();
+    let Some(p) = table.iter().find(|p| p.state.occupies_slot() && p.service_identity.as_deref() == Some(service)) else { return Ok(None); };
+    let bytes = p.image_path.as_bytes();
+    if bytes.len() > MANAGED_PATH_MAX { return Err(()); }
+    let mut result = ManagedSnapshot { pid: p.pid, state: p.state, uid: p.uid, caps: p.caps,
+        path_len: bytes.len(), path: [0; MANAGED_PATH_MAX] };
+    result.path[..bytes.len()].copy_from_slice(bytes);
+    Ok(Some(result))
+}
+/// Enumerate live identities by monotonically increasing PID, without heap
+/// allocation. A legacy path beyond the ABI bound is explicitly omitted, so a
+/// manager can discover it but must not adopt it based on incomplete metadata.
+#[derive(Debug, Clone)]
+pub struct ManagedListing {
+    pub pid: u32, pub state: ProcessState, pub uid: u32, pub caps: u64,
+    pub name: [u8; 128], pub name_len: usize,
+    pub path: [u8; MANAGED_PATH_MAX], pub path_len: usize, pub path_omitted: bool,
+}
+pub fn next_managed(after: u32) -> Option<ManagedListing> {
+    let table = PROCS.lock();
+    let p = table.iter().filter(|p| p.pid > after && p.state.occupies_slot() && p.service_identity.is_some())
+        .min_by_key(|p| p.pid)?;
+    let name = p.service_identity.as_ref()?.as_bytes();
+    if name.len() > 128 { return None; } // spawn_managed enforces this invariant
+    let image = p.image_path.as_bytes();
+    let omitted = image.len() > MANAGED_PATH_MAX;
+    let mut snapshot = ManagedListing { pid: p.pid, state: p.state, uid: p.uid, caps: p.caps,
+        name: [0; 128], name_len: name.len(), path: [0; MANAGED_PATH_MAX],
+        path_len: if omitted { 0 } else { image.len() }, path_omitted: omitted };
+    snapshot.name[..name.len()].copy_from_slice(name);
+    if !omitted { snapshot.path[..image.len()].copy_from_slice(image); }
+    Some(snapshot)
+}
+/// Return the live PID without allocating while executing a syscall.
+pub fn managed_pid(service: &str) -> Option<u32> {
+    let table = PROCS.lock();
+    table.iter().find(|p| p.state.occupies_slot() && p.service_identity.as_deref() == Some(service)).map(|p| p.pid)
+}
+pub fn managed_process(service: &str) -> Option<ManagedProcess> {
+    let table = PROCS.lock();
+    let p = table.iter().find(|p| p.state.occupies_slot() && p.service_identity.as_deref() == Some(service))?;
+    Some(ManagedProcess { pid: p.pid, state: p.state, image_path: p.image_path.clone(), uid: p.uid, caps: p.caps })
 }
 
 /// Контекст запуска: PID процесса и точка входа MEX-образа.
@@ -305,7 +405,7 @@ const MEX_IMAGE_SIZE: u64 = 4 * 1024 * 1024;
 
 /// PID процесса, который сейчас занимает фиксированную область MEX.
 /// Формат MEX не позиционно-независим, поэтому область одна на систему.
-static MEX_IN_USE: SpinLock<Option<u32>> = SpinLock::new(None);
+static MEX_IN_USE: IrqSpinLock<Option<u32>> = IrqSpinLock::new(None);
 
 /// Точка входа задачи нового процесса. Берёт контекст запуска,
 /// исполняет образ и помечает процесс завершённым.
@@ -323,12 +423,14 @@ extern "C" fn launch_trampoline() {
 
 /// Загружает образ процесса и создаёт для него задачу планировщика.
 ///
-/// Поддерживаются только MEX-образы: они исполняются в Ring 3 через
-/// `mex::run_ring3`. Запуск ELF-процессов через планировщик ядра
-/// недоступен: кадры `sched::spawn_pid` создаются с CS=0x08/SS=0x10
-/// (Ring 0), и исполнять в них пользовательский код нельзя
-/// (DX-ELF-0009).
-pub fn exec(pid: u32) -> Result<(), ProcessError> {
+/// MEX uses the legacy shared mapping; static PIE ELF uses private CPL3 pages.
+pub fn exec(pid: u32) -> Result<(), ProcessError> { exec_inner(pid, false) }
+
+/// Service ABI entry point: never dispatch a disguised MEX image to the
+/// legacy shared address space, regardless of its path or filename.
+pub fn exec_private(pid: u32) -> Result<(), ProcessError> { exec_inner(pid, true) }
+
+fn exec_inner(pid: u32, private_only: bool) -> Result<(), ProcessError> {
     let path = {
         let table = PROCS.lock();
         let p = table
@@ -345,15 +447,30 @@ pub fn exec(pid: u32) -> Result<(), ProcessError> {
     let img = crate::vfs::read_file(&path).map_err(|e| ProcessError::Vfs(e.message()))?;
 
     let is_mex = path.ends_with(".mex") || crate::mex::is_mex_image(&img);
+    if private_only && is_mex {
+        return Err(ProcessError::BadImage(String::from("legacy MEX не разрешён для приватной службы")));
+    }
 
     if !is_mex {
-        crate::diag::error(
-            crate::diag::ErrorCode::new(crate::diag::Subsystem::Elf, 9),
-            &format!("{}: запуск ELF-процессов через планировщик ядра недоступен", path),
-        );
-        return Err(ProcessError::BadImage(String::from(
-            "запуск ELF-процессов пока недоступен: поддерживаются только MEX-образы (Ring 3)",
-        )));
+        let mut space = crate::sched::new_user_address_space()
+            .map_err(|_| ProcessError::BadImage(String::from("не удалось создать адресное пространство")))?;
+        let loaded = crate::linux::elf::load_private(&img, &mut space)
+            .map_err(ProcessError::BadImage)?;
+        // Disable preemption until the scheduler slot and process record are
+        // linked: otherwise a short-lived ELF can exit before mark_running.
+        return crate::sync::without_interrupts(|| {
+            let mut table = PROCS.lock();
+            let p = table.iter_mut().find(|p| p.pid == pid && p.state == ProcessState::Created)
+                .ok_or(ProcessError::NotFound(pid))?;
+            let slot = crate::sched::spawn_private_user_pid(&p.name, loaded.entry,
+                loaded.stack_top, space, pid).ok_or(ProcessError::TableFull)?;
+            p.sched_id = Some(slot);
+            if p.caps & cap::HEARTBEAT != 0 {
+                p.heartbeat = Some(crate::process_heartbeat::Heartbeat::new(crate::timer::uptime_ms()));
+            }
+            p.state = ProcessState::Running;
+            Ok(())
+        });
     }
 
     // MEX слинкован на фиксированный адрес и не является PIC, поэтому
@@ -407,18 +524,28 @@ pub fn mark_running(pid: u32, sched_id: usize) -> Result<(), ProcessError> {
         .iter_mut()
         .find(|p| p.pid == pid)
         .ok_or(ProcessError::NotFound(pid))?;
+    if p.state != ProcessState::Created {
+        return Err(ProcessError::BadImage(String::from("процесс уже запущен или завершён")));
+    }
     p.sched_id = Some(sched_id);
+    if p.caps & cap::HEARTBEAT != 0 {
+        p.heartbeat = Some(crate::process_heartbeat::Heartbeat::new(crate::timer::uptime_ms()));
+    }
     p.state = ProcessState::Running;
     Ok(())
 }
 /// Завершает процесс. Задача планировщика тоже снимается.
 pub fn kill(pid: u32, code: i32) -> Result<(), ProcessError> {
+    crate::sync::without_interrupts(|| {
     let sched_id = {
         let mut table = PROCS.lock();
         let p = table
             .iter_mut()
-            .find(|p| p.pid == pid)
+            .find(|p| p.pid == pid && p.state != ProcessState::Empty && p.state != ProcessState::Reaped)
             .ok_or(ProcessError::NotFound(pid))?;
+        // A finished scheduler slot may already belong to a different task.
+        // Repeated kills must not terminate that new occupant or change status.
+        if p.state == ProcessState::Zombie { return Ok(()); }
         p.exit_code = Some(code);
         p.state = ProcessState::Zombie;
         p.fds = FdTable::new();
@@ -431,18 +558,13 @@ pub fn kill(pid: u32, code: i32) -> Result<(), ProcessError> {
             *guard = None;
         }
     }
-    // Освобождаем слот в нанокоре — процесс перестал быть настоящим процессом.
-    crate::nanocore::unregister_process(pid);
-    // Закрываем все IPC-каналы процесса.
-    if let Some(p) = table.iter_mut().find(|p| p.pid == pid) {
-        for ch in p.ipc_channels.drain(..) {
-            let _ = crate::ipc::close_channel(ch);
-        }
-    }
     if let Some(id) = sched_id {
         crate::sched::terminate(id);
     }
+    crate::process_ipc::purge(pid);
+    crate::service_rpc::purge(pid);
     Ok(())
+    })
 }
 
 /// Сообщает о завершении задачи планировщика. Вызывается из
@@ -453,12 +575,27 @@ pub fn notify_exit(sched_id: usize, code: i32) {
         let table = PROCS.lock();
         table
             .iter()
-            .find(|p| p.sched_id == Some(sched_id))
+            .find(|p| p.state == ProcessState::Running && p.sched_id == Some(sched_id))
             .map(|p| p.pid)
     };
     if let Some(pid) = pid {
         let _ = kill(pid, code);
     }
+}
+
+/// Completes an isolated task from a syscall/fault without touching the
+/// scheduler or legacy MEX locks. Safe when called with interrupts disabled.
+pub fn notify_private_exit(sched_id: usize, code: i32) {
+    let pid = {
+        let mut table = PROCS.lock();
+        if let Some(p) = table.iter_mut().find(|p| p.state == ProcessState::Running && p.sched_id == Some(sched_id)) {
+            p.exit_code = Some(code);
+            p.state = ProcessState::Zombie;
+            p.fds = FdTable::new();
+            Some(p.pid)
+        } else { None }
+    };
+    if let Some(pid) = pid { crate::process_ipc::purge(pid); crate::service_rpc::purge(pid); }
 }
 
 /// То же, но PID уже известен вызывающему (трамплин запуска).
@@ -482,6 +619,32 @@ pub fn reap(pid: u32) -> Result<Option<i32>, ProcessError> {
     Ok(code)
 }
 
+/// Reap only the exact named managed zombie. The identity, PID, state and
+/// mutation are checked under one lock so a replacement is never reaped.
+pub fn reap_managed(service: &str, pid: u32) -> Result<i32, i32> {
+    let mut table = PROCS.lock();
+    let Some(p) = table.iter_mut().find(|p| p.pid == pid && p.service_identity.as_deref() == Some(service)
+        && !matches!(p.state, ProcessState::Empty | ProcessState::Reaped)) else { return Err(-2); };
+    if p.state != ProcessState::Zombie { return Err(-11); }
+    let Some(code) = p.exit_code else { return Err(-5); };
+    *p = Process::blank(pid);
+    p.state = ProcessState::Reaped;
+    Ok(code)
+}
+
+/// Return the least managed zombie PID strictly greater than the cursor.
+/// PIDs never wrap or repeat. A rescan is required for later exits.
+pub fn next_managed_zombie(after: u32) -> Option<(u32, i32, [u8; 128], usize)> {
+    let table = PROCS.lock();
+    let p = table.iter().filter(|p| p.pid > after && p.state == ProcessState::Zombie
+        && p.service_identity.is_some() && p.exit_code.is_some()).min_by_key(|p| p.pid)?;
+    let bytes = p.service_identity.as_ref()?.as_bytes();
+    if bytes.len() > 128 { return None; } // spawn_managed enforces this bound
+    let mut name = [0u8; 128];
+    name[..bytes.len()].copy_from_slice(bytes);
+    Some((p.pid, p.exit_code?, name, bytes.len()))
+}
+
 /// Снимок состояния процесса для отчётов.
 #[derive(Debug, Clone)]
 pub struct ProcInfo {
@@ -496,6 +659,8 @@ pub struct ProcInfo {
     pub sched_id: Option<usize>,
     pub exit_code: Option<i32>,
     pub started_at_ms: u64,
+    /// Last authenticated heartbeat; None means none has been received.
+    pub last_heartbeat_ms: Option<u64>,
     /// Код последней ошибки (значение `diag::ErrorCode`), 0 — ошибок не было.
     pub last_error_code: u32,
     /// Описание последней ошибки.
@@ -520,6 +685,7 @@ pub fn list() -> Vec<ProcInfo> {
             sched_id: p.sched_id,
             exit_code: p.exit_code,
             started_at_ms: p.started_at_ms,
+            last_heartbeat_ms: p.heartbeat.and_then(|h| h.last_ms()),
             last_error_code: p.last_error_code,
             last_error: p.last_error.clone(),
         })
@@ -545,12 +711,14 @@ pub fn info(pid: u32) -> Result<ProcInfo, ProcessError> {
         sched_id: p.sched_id,
         exit_code: p.exit_code,
         started_at_ms: p.started_at_ms,
+        last_heartbeat_ms: p.heartbeat.and_then(|h| h.last_ms()),
         last_error_code: p.last_error_code,
         last_error: p.last_error.clone(),
     })
 }
 
-//
+// ==================== Доступ из кода процесса ====================
+
 /// PID процесса, исполняющегося сейчас, если он известен.
 pub fn current_pid() -> Option<u32> {
     let sid = crate::sched::current_id();
@@ -559,6 +727,82 @@ pub fn current_pid() -> Option<u32> {
         .iter()
         .find(|p| p.sched_id == Some(sid) && p.state.occupies_slot())
         .map(|p| p.pid)
+}
+
+/// Authenticates the current task and checks both endpoints under one lock.
+/// Only a running process with RECEIVE can be a mailbox destination.
+pub fn ipc_sender_and_target(target: u32) -> Option<u32> {
+    let sid = crate::sched::current_id();
+    let table = PROCS.lock();
+    let sender = table.iter().find(|p| p.state == ProcessState::Running && p.sched_id == Some(sid)
+        && p.caps & cap::IPC_SEND != 0)?;
+    table.iter().find(|p| p.pid == target && p.state == ProcessState::Running
+        && p.caps & cap::IPC_RECEIVE != 0)?;
+    Some(sender.pid)
+}
+pub fn ipc_receiver() -> Option<u32> {
+    let sid = crate::sched::current_id();
+    let table = PROCS.lock();
+    table.iter().find(|p| p.state == ProcessState::Running && p.sched_id == Some(sid)
+        && p.caps & cap::IPC_RECEIVE != 0).map(|p| p.pid)
+}
+
+pub fn pid_has_capability(pid: u32, capability: u64) -> bool {
+    let table = PROCS.lock();
+    table.iter().any(|p| p.pid == pid && p.state == ProcessState::Running
+        && p.caps & capability == capability)
+}
+
+/// Delegation never adds rights the caller lacks and never grants supervisor
+/// authority. A zero grant does not require the delegation capability.
+pub fn pid_can_delegate(pid: u32, grant: u64) -> bool {
+    let table = PROCS.lock();
+    let Some(p) = table.iter().find(|p| p.pid == pid && p.state == ProcessState::Running) else { return false; };
+    grant == 0 || (p.caps & cap::DELEGATE_SERVICES != 0
+        && grant & !cap::DELEGABLE == 0 && grant & !p.caps == 0)
+}
+
+pub fn current_has_capability(capability: u64) -> bool {
+    let sid = crate::sched::current_id();
+    let table = PROCS.lock();
+    table.iter().any(|p| p.state == ProcessState::Running && p.sched_id == Some(sid)
+        && p.caps & capability == capability)
+}
+
+/// Record only the calling task's heartbeat; no user-supplied PID or time.
+pub fn heartbeat_current() -> bool {
+    let sid = crate::sched::current_id();
+    let mut table = PROCS.lock();
+    let Some(p) = table.iter_mut().find(|p| p.state == ProcessState::Running && p.sched_id == Some(sid)
+        && p.caps & cap::HEARTBEAT != 0) else { return false; };
+    let Some(hb) = p.heartbeat.as_mut() else { return false; };
+    hb.record(crate::timer::uptime_ms());
+    true
+}
+
+/// Mechanism for a future monitor; it does not kill or restart processes.
+/// None means the PID is absent, not running, or has no heartbeat capability.
+pub fn heartbeat_health(pid: u32, timeout_ms: u64) -> Option<crate::process_heartbeat::Health> {
+    let table = PROCS.lock();
+    let p = table.iter().find(|p| p.pid == pid && p.state == ProcessState::Running)?;
+    Some(p.heartbeat?.health(crate::timer::uptime_ms(), timeout_ms))
+}
+
+/// Observe a managed process's authenticated heartbeat without transferring
+/// supervision policy into the kernel. PID is never reused and may be stale.
+pub fn managed_heartbeat(pid: u32, timeout_ms: u64) -> Result<(crate::process_heartbeat::Health, Option<u64>, u64), i32> {
+    let table = PROCS.lock();
+    let Some(p) = table.iter().find(|p| p.pid == pid && p.state == ProcessState::Running && p.service_identity.is_some()) else { return Err(-2); };
+    let Some(hb) = p.heartbeat else { return Err(-95); };
+    let now = crate::timer::uptime_ms();
+    Ok((hb.health(now, timeout_ms), hb.last_ms(), now))
+}
+
+/// Parent of the current running process, derived from the process table.
+pub fn current_parent() -> Option<u32> {
+    let sid = crate::sched::current_id();
+    let table = PROCS.lock();
+    table.iter().find(|p| p.state == ProcessState::Running && p.sched_id == Some(sid)).map(|p| p.parent)
 }
 
 /// Имя процесса по PID.
@@ -590,7 +834,8 @@ pub fn record_crash(pid: u32, code: crate::diag::ErrorCode, detail: &str) {
         p.last_error = String::from(detail);
     }
 }
-//
+// ==================== Файловые операции процесса ====================
+
 /// Открывает файл от имени процесса: проверяет возможность и
 /// регистрирует дескриптор.
 pub fn open(pid: u32, path: &str, write: bool) -> Result<usize, ProcessError> {
@@ -615,21 +860,6 @@ pub fn open(pid: u32, path: &str, write: bool) -> Result<usize, ProcessError> {
         };
         if caps & cap::WRITE_USERDATA == 0 {
             return Err(ProcessError::Vfs(String::from("нет права записи (cap WRITE_USERDATA)")));
-        }
-    } else {
-        // Чтение с read-only раздела (/system) требует READ_ANY капса.
-        // Чтение из /userdata (read-write том) разрешено любому процессу —
-        // это пользовательские данные.
-        if st.read_only {
-            let caps = {
-                let table = PROCS.lock();
-                table.iter().find(|p| p.pid == pid).map(|p| p.caps).unwrap_or(0)
-            };
-            if caps & cap::READ_ANY == 0 {
-                return Err(ProcessError::Vfs(String::from(
-                    "нет права чтения (cap READ_ANY требуется для /system)",
-                )));
-            }
         }
     }
 
@@ -691,7 +921,8 @@ pub fn write_fd(pid: u32, num: usize, data: &[u8]) -> Result<(), ProcessError> {
     crate::vfs::write_file(&path, data).map_err(|e| ProcessError::Vfs(e.message()))
 }
 
-//
+// ==================== CLI ====================
+
 /// `ps` — список процессов.
 pub fn cmd_ps() {
     let procs = list();
