@@ -5,6 +5,8 @@
  * в коде; язык берётся из заголовка `x-deix-lang`, который шлёт сайт.
  */
 const EN = {
+  'Ссылка недействительна или устарела. Запросите новое письмо.': 'The link is invalid or expired. Request a new email.',
+  'Слишком много запросов. Попробуйте позже.': 'Too many requests. Try again later.',
   'Файл манифеста не распознан': 'The manifest file was not recognised',
   'Подпись манифеста: нужно 128 hex-символов': 'Manifest signature: 128 hex characters are required',
   'Манифест должен быть одной строкой ASCII-JSON до 16000 символов': 'The manifest must be a single ASCII JSON line of up to 16000 characters',

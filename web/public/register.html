@@ -28,13 +28,14 @@
 
     <div class="panel auth-card">
       <h1>Регистрация</h1>
-      <p class="hint lead">Имя, почта и пароль — этого достаточно.</p>
-      <form id="register-form" class="stack" autocomplete="off">
+      <p class="hint lead">Сначала подтвердите адрес через письмо, затем создайте аккаунт.</p>
+      <form id="request-form" class="stack"><label>Почта <input id="request-email" type="email" required autocomplete="email"></label><div class="hp" aria-hidden="true"><input id="request-website" tabindex="-1" autocomplete="off"></div><div id="captcha-request"></div><button class="btn primary block large" id="request-btn" type="submit">Отправить ссылку подтверждения</button></form>
+      <form id="register-form" class="stack" autocomplete="off" hidden>
         <label>Имя пользователя
           <input id="username" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="username" autofocus>
           <span class="hint">3–24 символа: латинские буквы, цифры и _</span>
         </label>
-        <label>Почта <input id="email" type="email" required autocomplete="email"></label>
+        <label>Почта <input id="email" type="email" required autocomplete="email" readonly></label>
         <label>Пароль
           <input id="password" type="password" required minlength="8" maxlength="72" autocomplete="new-password">
           <span class="meter" id="meter" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
