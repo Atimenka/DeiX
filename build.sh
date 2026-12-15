@@ -102,43 +102,43 @@ fi
 # CI-only independent ELF, used to verify actual VFS loading and CPL3 execution.
 # It is a test probe, not Dinit and not part of ordinary release builds.
 if [ "${DEIX_TEST_ADDRESS_SPACE:-}" = "1" ]; then
-    gcc -nostdlib -nostartfiles -static-pie -fPIE -Os \
+    gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -Os \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_elf_probe.elf" tools/private_elf_probe.c
-    gcc -nostdlib -nostartfiles -static-pie -fPIE -Os -DDEIX_PROBE_FAULT \
+    gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -Os -DDEIX_PROBE_FAULT \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_elf_fault.elf" tools/private_elf_probe.c
-    gcc -nostdlib -nostartfiles -static-pie -fPIE -Os -DDEIX_PROBE_NX_STACK \
+    gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -Os -DDEIX_PROBE_NX_STACK \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_elf_nx_stack.elf" tools/private_elf_probe.c
-    gcc -nostdlib -nostartfiles -static-pie -fPIE -Os -DDEIX_PROBE_DENIED \
+    gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -Os -DDEIX_PROBE_DENIED \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_elf_denied.elf" tools/private_elf_probe.c
-    gcc -nostdlib -nostartfiles -static-pie -fPIE -Os -DDEIX_IPC_SENDER \
+    gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -Os -DDEIX_IPC_SENDER \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_ipc_sender.elf" tools/private_ipc_peer.c
-    gcc -nostdlib -nostartfiles -static-pie -fPIE -Os \
+    gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -Os \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_ipc_receiver.elf" tools/private_ipc_peer.c
-    gcc -nostdlib -nostartfiles -static-pie -fPIE -Os \
+    gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -Os \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_managed_probe.elf" tools/private_managed_probe.c
-    gcc -nostdlib -nostartfiles -static-pie -fPIE -Os \
+    gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -Os \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_managed_client.elf" tools/private_managed_client.c
-    gcc -nostdlib -nostartfiles -static-pie -fPIE -Os \
+    gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -Os \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_delegated_probe.elf" tools/private_delegated_probe.c
-    gcc -nostdlib -nostartfiles -static-pie -fPIE -Os \
+    gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -Os \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_session_probe.elf" tools/private_session_probe.c
-    gcc -nostdlib -nostartfiles -static-pie -fPIE -Os \
+    gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -Os \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_exit_probe.elf" tools/private_exit_probe.c
     # Integration probe for the freestanding policy components. This is not
     # the production Dinit ELF and is included in test images only.
-    gcc -nostdlib -nostartfiles -static-pie -fPIE -ffreestanding -fno-builtin \
-        -DDEIX_DINIT_TEST_IMAGES=1 -fno-stack-protector -mno-red-zone -mgeneral-regs-only -Os -Wall -Wextra -Werror \
+    gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -ffreestanding -fno-builtin \
+        -DDEIX_DINIT_TEST_IMAGES=1 -fno-stack-protector -Os -Wall -Wextra -Werror \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_dinit_policy_test.elf" tools/private_dinit_policy_test.c \
         system/dinit/{boot_graph,boot_supervisor,controller,monitor,reconcile,config,init_config,mount_policy,manifest,manifest_plan,private_abi}.c

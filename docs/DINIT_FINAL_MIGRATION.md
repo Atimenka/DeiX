@@ -65,6 +65,12 @@ be reconciled against the exact reported PID; if it has disappeared, the
 prototype reports a conflict instead of repeatedly submitting starts. Legacy
 kernel start behavior is unchanged. The kernel implementation remains authoritative.
 
+The test-only ELF and other private probes target baseline x86-64 with general
+registers only. A CI QEMU #UD was traced to a BMI2 `shlx` instruction emitted
+by the CI compiler's defaults; relying on the host's CPU features or excluding
+SIMD registers alone is insufficient. QEMU must still verify the baseline
+build; the host simulator cannot establish that it works on the target CPU.
+
 `manifest.{c,h}` parses a bounded subset of Nano-Core's service manifest and
 constructs a dependency graph transactionally. It recognizes the legacy
 `proc:` and `cmd:` spawn strings but does not execute them; those mechanisms
