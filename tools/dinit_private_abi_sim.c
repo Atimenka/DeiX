@@ -35,12 +35,25 @@ static void transfer(pid_t pid, uint64_t addr, void *buf, size_t n, int write_re
     }
 }
 static void apply_relative_relocations(pid_t pid, const char *filename) {
-    char maps_path[64]; snprintf(maps_path,sizeof(maps_path),"/proc/%ld/maps",(long)pid);
-    FILE *maps=fopen(maps_path,"r"); if (!maps) fail("open maps");
-    unsigned long base=0; if (fscanf(maps,"%lx-",&base)!=1) fail("read maps"); fclose(maps);
     FILE *f=fopen(filename,"rb"); if (!f) fail("open ELF");
     Elf64_Ehdr h; if (fread(&h,sizeof(h),1,f)!=1 || h.e_phentsize!=sizeof(Elf64_Phdr) || h.e_phnum>64) fail("ELF header");
     Elf64_Phdr ph[64]; if (fseek(f,(long)h.e_phoff,SEEK_SET) || fread(ph,sizeof(Elf64_Phdr),h.e_phnum,f)!=h.e_phnum) fail("ELF phdr");
+    /* The executable is not necessarily the first /proc/maps entry on all
+     * kernels. AT_PHDR identifies this ELF's program header table directly. */
+    char aux_path[64]; snprintf(aux_path,sizeof(aux_path),"/proc/%ld/auxv",(long)pid);
+    FILE *aux=fopen(aux_path,"rb"); if (!aux) fail("open auxv");
+    Elf64_auxv_t av; uint64_t phdr_address=0;
+    while (fread(&av,sizeof(av),1,aux)==1 && av.a_type!=AT_NULL)
+        if (av.a_type==AT_PHDR) phdr_address=av.a_un.a_val;
+    fclose(aux);
+    uint64_t phdr_vaddr=0; int phdr_found=0;
+    for (size_t i=0;i<h.e_phnum;i++) if (ph[i].p_type==PT_LOAD && h.e_phoff>=ph[i].p_offset &&
+        h.e_phoff-ph[i].p_offset<=ph[i].p_filesz &&
+        (uint64_t)h.e_phnum*sizeof(Elf64_Phdr)<=ph[i].p_filesz-(h.e_phoff-ph[i].p_offset)) {
+        phdr_vaddr=ph[i].p_vaddr+(h.e_phoff-ph[i].p_offset); phdr_found=1; break;
+    }
+    if (!phdr_found || !phdr_address || phdr_address<phdr_vaddr) { fprintf(stderr,"cannot locate ELF base from auxv\n"); exit(1); }
+    uint64_t base=phdr_address-phdr_vaddr;
     uint64_t dyn_offset=0, dyn_size=0, rela=0, rela_size=0, rela_ent=0;
     for (size_t i=0;i<h.e_phnum;i++) if (ph[i].p_type==PT_DYNAMIC) { dyn_offset=ph[i].p_offset; dyn_size=ph[i].p_filesz; }
     for (size_t i=0;i<dyn_size/sizeof(Elf64_Dyn);i++) {
@@ -96,6 +109,7 @@ static long syscall_result(pid_t pid, struct user_regs_struct *r) {
     ++clock_ms;
     switch (nr) {
     case 0x44580005: return 0; /* heartbeat */
+    case 0x44580015: return -2; /* no unreaped zombies in this simulation */
     case 0x44580010: return (long)clock_ms;
     case 0x44580011: return 1;
     case 0x44580012: {
