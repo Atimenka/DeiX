@@ -443,6 +443,27 @@ async function mountCaptcha(container) {
   };
 }
 
+
+// The notice is restricted to Vercel; the new site may share this source.
+if (location.hostname.toLowerCase().endsWith('.vercel.app')) {
+  const noticeStyle = document.createElement('link');
+  noticeStyle.rel = 'stylesheet';
+  noticeStyle.href = '/migration-notice.css';
+  document.head.append(noticeStyle);
+  const notice = document.createElement('aside');
+  notice.className = 'migration-notice';
+  notice.setAttribute('aria-label', document.documentElement.lang === 'en' ? 'Website moved' : 'Сайт переехал');
+  const text = document.createElement('span');
+  text.textContent = document.documentElement.lang === 'en'
+    ? 'This website is outdated and has moved to '
+    : 'Этот сайт устарел и переехал на ';
+  const link = document.createElement('a');
+  link.href = 'https://www.deix.work.gd/';
+  link.textContent = 'www.deix.work.gd';
+  notice.append(text, link);
+  document.body.prepend(notice);
+}
+
 buildLayout();
 try {
   const flash = sessionStorage.getItem('deix-flash');
