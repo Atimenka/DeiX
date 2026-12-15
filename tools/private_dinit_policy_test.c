@@ -3,6 +3,7 @@
 #include "../system/dinit/boot_supervisor.h"
 #include "../system/dinit/private_abi.h"
 #include "../system/dinit/init_config.h"
+#include "../system/dinit/manifest.h"
 
 /* Freestanding structure assignments can emit these functions at -Os. */
 void *memcpy(void *dst, const void *src, size_t n) {
@@ -26,11 +27,16 @@ __attribute__((noreturn)) static void finish(unsigned code) {
 }
 static unsigned char config[8192];
 static struct dinit_init_config parsed;
+static struct dinit_manifest manifest;
 static struct dinit_boot_graph graph;
+static const unsigned char manifest_text[] =
+    "[service]\nname=policy-test-a\nspawn=elf:/system/tests/private_managed_probe.elf\n"
+    "[service]\nname=policy-test-b\nspawn=elf:/system/tests/private_managed_probe.elf\ndeps=policy-test-a\n"
+    "[service]\nname=policy-test-bad\nspawn=elf:/system/tests/absent-policy-test.elf\n"
+    "[service]\nname=policy-test-blocked\nspawn=elf:/system/tests/private_managed_probe.elf\ndeps=policy-test-bad\n";
 static struct dinit_controller controllers[4];
 static const char *const names[] = {"policy-test-a", "policy-test-b", "policy-test-bad", "policy-test-blocked"};
 static const char path[] = "/system/tests/private_managed_probe.elf";
-static const char missing[] = "/system/tests/absent-policy-test.elf";
 static size_t length(const char *p) { size_t n=0; while (p[n]) ++n; return n; }
 static int stop_service(const struct dinit_kernel *k, unsigned index) {
     struct dinit_service *s=&controllers[index].service;
@@ -53,16 +59,17 @@ __attribute__((noreturn)) void _start(void) {
     if (dinit_config_read(&io,config,sizeof(config),&len,&gen) || !gen ||
         dinit_parse_init(config,len,&parsed) || parsed.count != 2) finish(1);
     if (dinit_private_heartbeat()) finish(2);
-    dinit_graph_init(&graph);
+    if (dinit_manifest_parse(manifest_text,sizeof(manifest_text)-1,&manifest) || manifest.count!=4 ||
+        dinit_manifest_graph(manifest_text,sizeof(manifest_text)-1,&manifest,&graph)) finish(3);
     for (size_t i=0;i<4;++i) {
-        size_t n=99;
-        if (dinit_graph_add(&graph,names[i],length(names[i]),&n) || n!=i) finish(3);
-        const char *image = i==2 ? missing : path;
+        struct dinit_manifest_slice spawn=manifest.services[i].spawn;
+        if (spawn.length<=4 || manifest_text[spawn.offset]!='e' || manifest_text[spawn.offset+1]!='l' ||
+            manifest_text[spawn.offset+2]!='f' || manifest_text[spawn.offset+3]!=':') finish(4);
+        const char *image=(const char *)manifest_text+spawn.offset+4;
         controllers[i].name=names[i]; controllers[i].name_len=length(names[i]);
-        controllers[i].service.desired=(struct dinit_identity){image,length(image),0,i==1 ? (1u<<10) : 0};
+        controllers[i].service.desired=(struct dinit_identity){image,spawn.length-4,0,i==1 ? (1u<<10) : 0};
         controllers[i].service.max_failures=1;
     }
-    if (dinit_graph_depend(&graph,1,0) || dinit_graph_depend(&graph,3,2) || dinit_graph_finalize(&graph)) finish(4);
     struct dinit_boot_supervisor boot={&graph,controllers,4};
     enum dinit_boot_result result=DINIT_BOOT_IDLE;
     for (unsigned i=0;i<1000000 && result!=DINIT_BOOT_FAILED;++i) {
@@ -82,6 +89,19 @@ __attribute__((noreturn)) void _start(void) {
     recovered.service.desired=(struct dinit_identity){path,sizeof(path)-1,0,0}; recovered.service.max_failures=1;
     if (dinit_controller_step(&recovered,&k,(uint64_t)dinit_private_time_ms())!=DINIT_STEP_PROGRESS ||
         recovered.service.pid!=controllers[0].service.pid || recovered.service.phase!=DINIT_RUNNING) finish(9);
-    if (stop_service(&k,0) || stop_service(&k,1)) finish(10);
+    /* The delegated service deliberately sends no heartbeat. The monitor
+     * must submit a PID-bound stop, consume its completion, and enter backoff. */
+    controllers[1].service.max_failures=2;
+    struct dinit_monitor_io mio; dinit_private_monitor_io(&mio);
+    struct dinit_monitor monitor={.controller=&controllers[1],.timeout_ms=50};
+    for (unsigned i=0; i<1000000 && controllers[1].service.phase!=DINIT_BACKOFF; ++i) {
+        int64_t now=dinit_private_time_ms(); if (now<0) finish(10);
+        enum dinit_monitor_result r=dinit_monitor_step(&monitor,&k,&mio,(uint64_t)now);
+        if (r==DINIT_MONITOR_ERROR || r==DINIT_MONITOR_UNCERTAIN || r==DINIT_MONITOR_CONFLICT || r==DINIT_MONITOR_EXHAUSTED) finish(11);
+        if ((i & 0xfff)==0 && dinit_private_heartbeat()) finish(12);
+        __asm__ volatile("pause");
+    }
+    if (controllers[1].service.phase!=DINIT_BACKOFF || controllers[1].service.failures!=1 || monitor.stop_token) finish(13);
+    if (stop_service(&k,0)) finish(14);
     finish(0);
 }

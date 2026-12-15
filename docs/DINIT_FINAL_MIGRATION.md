@@ -51,18 +51,35 @@ asynchronous controllers. A dependent stage is released only after the kernel
 reports its prerequisite process Running, not merely Created. Independent work
 can proceed while a start is pending. Host tests exercise ordering, concurrent
 starts, adoption, and failed dependencies; `tools/test_dinit_prototypes.sh` runs
-all these tests with UBSan and checks freestanding compilation. These prototypes
-are not yet wired to a manifest parser, in-kernel task mechanisms, a live ELF,
+all these tests with ASan/UBSan and checks freestanding compilation. These prototypes
+are not yet wired to in-kernel task mechanisms, a production ELF,
 service readiness protocol, or post-boot monitoring. Running is only a process
 state, not proof of service readiness. They do not persist crash history, cover
 unknown or reaped zombies across supervisor restarts, or guarantee recovery.
 The kernel implementation remains authoritative.
 
+`manifest.{c,h}` parses a bounded subset of Nano-Core's service manifest and
+constructs a dependency graph transactionally. It recognizes the legacy
+`proc:` and `cmd:` spawn strings but does not execute them; those mechanisms
+still require an appropriately scoped Core interface. Unlike the legacy parser,
+this safety-oriented prototype rejects duplicate recognized keys, malformed
+recognized values, oversized manifests and duplicate service names instead of
+silently accepting them. These differences need an explicit compatibility
+policy before switching the live system. Tests cover the built-in manifest,
+missing/cyclic dependencies, limits and deterministic malformed-input cases.
+
+`monitor.{c,h}` adds a userspace heartbeat-policy prototype over the private
+ABI. It submits an exact-name-and-PID stop on timeout, consumes the asynchronous
+completion before scheduling restart backoff, and fails closed on lost or
+inconsistent stop results. Host tests cover saturation, timeout, natural exit
+races and stale/unknown results. It does not watch Dinit itself, reconcile
+lost requests across a manager restart, or implement manual stop/shutdown.
+
 For test images only, `tools/private_dinit_policy_test.c` links the actual
 freestanding prototype and runs it in a separate private ELF against the real
-syscalls: it reads/parses the boot snapshot, starts two dependent services,
+syscalls: it reads/parses the boot snapshot and a test service manifest, starts two dependent services,
 checks an explicitly delegated capability, blocks a dependent after an image
-load failure, and re-adopts a live service. The QEMU laptop smoke scenario
+load failure, re-adopts a live service, and exercises heartbeat-timeout policy. The QEMU laptop smoke scenario
 requires its success marker. This is a test of individual components, not a
 boot-time Dinit replacement; it must not be interpreted as migration completion.
 

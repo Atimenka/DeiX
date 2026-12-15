@@ -225,9 +225,18 @@ jobs:
             || { echo "FAIL: нет маркера старта ядра"; exit 1; }
           grep -q 'mini kernel booted successfully!' qemu_disk.log \
             || { echo "FAIL: ядро не дошло до конца инициализации"; exit 1; }
+          grep -q '\[vm-test\] PASS: isolated Dinit policy prototype' qemu_disk.log \
+            || { echo "FAIL: isolated Dinit policy prototype"; exit 1; }
+          if grep -q '\[vm-test\] FAIL:' qemu_disk.log; then
+            echo "FAIL: private process self-test failed"; exit 1
+          fi
           if grep -q 'KERNEL PANIC' qemu_disk.log; then
             echo "FAIL: паника ядра во время загрузки"; exit 1
           fi
+
+      - name: Annotate private VM test failures
+        if: failure()
+        run: python3 tools/annotate_vm_tests.py qemu_disk.log /tmp/qemu_laptop_smoke.log
 
       # ---------- 7. Регрессия: первый и повторные запуски (персистентность) ----------
       - name: QEMU scenario - first boot, account, two reboots
@@ -267,6 +276,10 @@ jobs:
         timeout-minutes: 5
         run: |
           DEIX_USB_IMAGE=/tmp/deix-usb-factory.img python3 tools/qemu_laptop_smoke.py
+
+      - name: Annotate private VM tests on laptop smoke failure
+        if: failure()
+        run: python3 tools/annotate_vm_tests.py /tmp/qemu_laptop_smoke.log
 
       - name: Upload laptop-like boot log
         if: always()
