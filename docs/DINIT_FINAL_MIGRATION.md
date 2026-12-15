@@ -32,6 +32,40 @@ Dinit bootstrap, no Dinit watchdog, and no login gate.
 * The kernel exposes a capability-checked snapshot of the current authenticated
   local login. It is not a full session lifecycle/event protocol or policy.
 
+## Userspace policy prototype
+
+`system/dinit/reconcile.c` contains an isolated, freestanding-compatible C
+prototype for a single managed service. It reconciles exact path/UID/capability
+metadata, tracks asynchronous start tokens, handles identity conflicts, and
+applies bounded restart backoff. Host tests cover stale tokens, uncertain
+snapshots, EEXIST, conflicting identity, timeout and retry exhaustion. The
+path comparison is not an image digest, and the code neither controls an actual
+service nor persists state across supervisor restarts. It is not part of the
+boot image or called by Dinit yet. Further work must connect it to the private
+process ABI and reconcile restart history, dependencies and other policy before
+it can replace the current in-kernel implementation.
+
+`boot_graph.{c,h}` and `boot_supervisor.{c,h}` add a bounded startup-policy
+prototype: stable dependency waves, cycle detection, failure propagation, and
+asynchronous controllers. A dependent stage is released only after the kernel
+reports its prerequisite process Running, not merely Created. Independent work
+can proceed while a start is pending. Host tests exercise ordering, concurrent
+starts, adoption, and failed dependencies; `tools/test_dinit_prototypes.sh` runs
+all these tests with UBSan and checks freestanding compilation. These prototypes
+are not yet wired to a manifest parser, in-kernel task mechanisms, a live ELF,
+service readiness protocol, or post-boot monitoring. Running is only a process
+state, not proof of service readiness. They do not persist crash history, cover
+unknown or reaped zombies across supervisor restarts, or guarantee recovery.
+The kernel implementation remains authoritative.
+
+For test images only, `tools/private_dinit_policy_test.c` links the actual
+freestanding prototype and runs it in a separate private ELF against the real
+syscalls: it reads/parses the boot snapshot, starts two dependent services,
+checks an explicitly delegated capability, blocks a dependent after an image
+load failure, and re-adopts a live service. The QEMU laptop smoke scenario
+requires its success marker. This is a test of individual components, not a
+boot-time Dinit replacement; it must not be interpreted as migration completion.
+
 ## Work required before the switch
 
 1. Define the complete versioned Dinit/Core protocol and its capability model:

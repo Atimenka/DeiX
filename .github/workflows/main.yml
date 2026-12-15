@@ -45,6 +45,9 @@ jobs:
       - name: Partition map cross-check
         run: python3 tools/check_partition_map.py
 
+      - name: Dinit userspace prototype tests
+        run: bash tools/test_dinit_prototypes.sh
+
       # ---------- 3. Rust nightly ----------
       - name: Install Rust nightly
         uses: dtolnay/rust-toolchain@nightly

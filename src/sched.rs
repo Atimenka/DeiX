@@ -823,6 +823,34 @@ pub fn managed_service_selftest() -> bool {
     duplicate_blocked && lookup_ok && adopted && stopped
 }
 
+/// Test-only execution of the experimental userspace policy components against
+/// the real private ABI. It is not a Dinit bootstrap or a watchdog.
+pub fn private_dinit_policy_selftest() -> bool {
+    use crate::process::{self, ProcessState, SpawnRequest};
+    let req = SpawnRequest { name: String::from("dinit-policy-test"), uid: 0, parent: 0,
+        caps: process::cap::MANAGE_SERVICES | process::cap::DELEGATE_SERVICES
+            | process::cap::HEARTBEAT | process::cap::READ_BOOT_CONFIG,
+        cwd: String::from("/"), image_path: String::from("/system/tests/private_dinit_policy_test.elf") };
+    let Ok(pid) = process::spawn(&req) else { return false; };
+    if process::exec_private(pid).is_ok() {
+        if let Some(id) = process::info(pid).ok().and_then(|p| p.sched_id) { join(id); }
+    }
+    let info = process::info(pid).ok();
+    let ok = info.as_ref().map_or(false, |p| p.state == ProcessState::Zombie && p.exit_code == Some(0));
+    if !ok { crate::serial_println!("[vm-test] dinit policy test exit={:?}", info.and_then(|p| p.exit_code)); }
+    if process::info(pid).map_or(false, |p| p.state != ProcessState::Zombie) { let _ = process::kill(pid, -1); }
+    let _ = process::reap(pid);
+    // On an error, clean up any test children so the smoke test does not
+    // leak processes into the rest of the boot.
+    for name in ["policy-test-a", "policy-test-b", "policy-test-bad", "policy-test-blocked"] {
+        if let Some(child) = process::managed_pid(name) {
+            let _ = process::kill(child, -1);
+            let _ = process::reap(child);
+        }
+    }
+    ok
+}
+
 // Real CR3 context-switch smoke test; it runs only in explicitly enabled
 // test builds. This is a supervisor-mode test, not proof of Ring-3 isolation.
 static VM_TEST_RESULTS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];

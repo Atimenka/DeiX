@@ -357,6 +357,11 @@ pub extern "C" fn kernel_main() -> ! {
         } else {
             crate::serial_println!("[vm-test] FAIL: system VFS ELF execution");
         }
+        if sched::private_dinit_policy_selftest() {
+            crate::serial_println!("[vm-test] PASS: isolated Dinit policy prototype");
+        } else {
+            crate::serial_println!("[vm-test] FAIL: isolated Dinit policy prototype");
+        }
     }
     usb2::host::init();
     bootprof::mark("usermode+sched start");
