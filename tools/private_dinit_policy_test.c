@@ -89,7 +89,7 @@ __attribute__((noreturn)) void _start(void) {
         recovered.service.pid!=controllers[0].service.pid || recovered.service.phase!=DINIT_RUNNING) finish(9);
     /* The post-bootstrap dispatcher observes the same real private process. */
     struct dinit_fleet_entry entry={&recovered,0};
-    struct dinit_fleet fleet={&entry,1,0}; size_t observed=99;
+    struct dinit_fleet fleet={.entries=&entry,.count=1}; size_t observed=99;
     if (dinit_fleet_step(&fleet,&k,0,(uint64_t)dinit_private_time_ms(),&observed)!=DINIT_FLEET_IDLE || observed!=0) finish(15);
     /* The delegated service deliberately sends no heartbeat. The monitor
      * must submit a PID-bound stop, consume its completion, and enter backoff. */

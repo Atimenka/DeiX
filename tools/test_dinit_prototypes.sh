@@ -11,7 +11,7 @@ run() { local name=$1; shift; "$cc" "${flags[@]}" "$@" -o "$work/$name"; "$work/
 run reconcile system/dinit/reconcile.c tools/dinit_reconcile_tests.c
 run controller system/dinit/reconcile.c system/dinit/controller.c tools/dinit_controller_tests.c
 run monitor system/dinit/reconcile.c system/dinit/controller.c system/dinit/monitor.c tools/dinit_monitor_tests.c
-run fleet system/dinit/reconcile.c system/dinit/controller.c system/dinit/monitor.c system/dinit/fleet.c tools/dinit_fleet_tests.c
+run fleet system/dinit/boot_graph.c system/dinit/reconcile.c system/dinit/controller.c system/dinit/monitor.c system/dinit/fleet.c tools/dinit_fleet_tests.c
 run config system/dinit/config.c tools/dinit_config_tests.c
 run init_config system/dinit/init_config.c tools/dinit_init_config_tests.c
 run mount_policy system/dinit/init_config.c system/dinit/mount_policy.c tools/dinit_mount_policy_tests.c
