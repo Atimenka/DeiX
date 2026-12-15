@@ -56,7 +56,12 @@ are not yet wired to in-kernel task mechanisms, a production ELF,
 service readiness protocol, or post-boot monitoring. Running is only a process
 state, not proof of service readiness. They do not persist crash history, cover
 unknown or reaped zombies across supervisor restarts, or guarantee recovery.
-The kernel implementation remains authoritative.
+The private worker now atomically refuses to reserve a service name while an
+unreaped managed zombie has that name. The prototype detects such a zombie and
+fails closed, since the current zombie listing lacks the metadata needed to
+verify it. This avoids silently launching over an observed exit but requires
+manual recovery and does not preserve restart history. Legacy kernel start
+behavior is unchanged. The kernel implementation remains authoritative.
 
 `manifest.{c,h}` parses a bounded subset of Nano-Core's service manifest and
 constructs a dependency graph transactionally. It recognizes the legacy

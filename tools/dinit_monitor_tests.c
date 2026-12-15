@@ -36,9 +36,12 @@ static void init(struct mock *m, struct dinit_controller *c, struct dinit_monito
         .policy=DINIT_ON_FAILURE,.pid=50,.max_failures=3},.name="a",.name_len=1};
     *w=(struct dinit_monitor){.controller=c,.timeout_ms=100};
 }
+static int zombie(void *v, const char *n, size_t len, uint32_t *pid, int32_t *code) {
+    (void)v; (void)n; (void)len; (void)pid; (void)code; return -2;
+}
 int main(void) {
     struct mock m; struct dinit_controller c; struct dinit_monitor w; init(&m,&c,&w);
-    struct dinit_kernel k={&m,snapshot,status,reap,start,poll}; struct dinit_monitor_io io={&m,observe,stop};
+    struct dinit_kernel k={&m,snapshot,status,reap,start,poll,zombie}; struct dinit_monitor_io io={&m,observe,stop};
     assert(dinit_monitor_step(&w,&k,&io,0)==DINIT_MONITOR_IDLE && !m.stops);
     m.health=3; m.submit_err=-11;
     assert(dinit_monitor_step(&w,&k,&io,101)==DINIT_MONITOR_IDLE && !w.stop_token);

@@ -100,6 +100,13 @@ __attribute__((noreturn)) void _start(void) {
                 r = call4(0x44580015UL, dead-1, (unsigned long)&z, 0, 0);
             if (r != 0 || z.pid != dead || z.code != 37 || z.name_len != sizeof(dead_name)-1 || z.reserved) code = 25;
             for (unsigned i = 0; !code && i < sizeof(dead_name)-1; i++) if (z.name[i] != dead_name[i]) code = 25;
+            /* An unreaped managed exit must reserve its name against a
+             * replacement until the supervisor has reconciled it. */
+            if (!code) {
+                token = call4(0x44580008UL, (unsigned long)dead_name, sizeof(dead_name)-1,
+                              (unsigned long)dead_image, sizeof(dead_image)-1);
+                if (token <= 0 || wait_result(token, &result) != 0 || result.status != -17 || result.pid != dead) code = 31;
+            }
             if (!code && (call4(0x44580014UL, (unsigned long)rpc, sizeof(rpc)-1, dead, (unsigned long)&exit_code) != -2 ||
                 call4(0x44580014UL, (unsigned long)dead_name, sizeof(dead_name)-1, dead, 0x100000) != -14 ||
                 call4(0x44580014UL, (unsigned long)dead_name, sizeof(dead_name)-1, dead, (unsigned long)&exit_code) != 0 || exit_code != 37 ||

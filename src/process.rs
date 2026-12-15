@@ -272,7 +272,7 @@ pub struct SpawnRequest {
 /// образа, потом задача планировщика. Если образ не загрузился,
 /// процесс не остаётся висеть в таблице.
 pub fn spawn(req: &SpawnRequest) -> Result<u32, ProcessError> {
-    spawn_inner(req, None)
+    spawn_inner(req, None, false)
 }
 
 /// Reserve a stable service identity atomically. This is a kernel-only
@@ -281,10 +281,20 @@ pub fn spawn_managed(req: &SpawnRequest) -> Result<u32, ProcessError> {
     if req.name.trim().is_empty() || req.name.len() > 128 {
         return Err(ProcessError::BadImage(String::from("неверный идентификатор службы")));
     }
-    spawn_inner(req, Some(req.name.as_str()))
+    spawn_inner(req, Some(req.name.as_str()), false)
 }
 
-fn spawn_inner(req: &SpawnRequest, service: Option<&str>) -> Result<u32, ProcessError> {
+/// The private-service worker must not replace a name with an unreaped exit:
+/// its supervisor must first reconcile that exact zombie. This makes the
+/// check atomic with reservation and leaves legacy kernel callers unchanged.
+pub fn spawn_managed_no_zombie(req: &SpawnRequest) -> Result<u32, ProcessError> {
+    if req.name.trim().is_empty() || req.name.len() > 128 {
+        return Err(ProcessError::BadImage(String::from("неверный идентификатор службы")));
+    }
+    spawn_inner(req, Some(req.name.as_str()), true)
+}
+
+fn spawn_inner(req: &SpawnRequest, service: Option<&str>, block_zombies: bool) -> Result<u32, ProcessError> {
     let pid = {
         let mut next = NEXT_PID.lock();
         let pid = *next;
@@ -293,7 +303,7 @@ fn spawn_inner(req: &SpawnRequest, service: Option<&str>) -> Result<u32, Process
     };
     let mut table = PROCS.lock();
     if let Some(service) = service {
-        if let Some(p) = table.iter().find(|p| p.state.occupies_slot()
+        if let Some(p) = table.iter().find(|p| (p.state.occupies_slot() || (block_zombies && p.state == ProcessState::Zombie))
             && p.service_identity.as_deref() == Some(service)) {
             return Err(ProcessError::AlreadyManaged(p.pid));
         }

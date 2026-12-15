@@ -1,7 +1,7 @@
 #include "boot_supervisor.h"
 
 static int valid(const struct dinit_boot_supervisor *b, const struct dinit_kernel *k) {
-    if (!b || !b->graph || !b->controllers || !k || !k->snapshot || !k->status || !k->reap || !k->start || !k->poll ||
+    if (!b || !b->graph || !b->controllers || !k || !k->snapshot || !k->status || !k->reap || !k->start || !k->poll || !k->zombie ||
         !b->graph->finalized || b->count != b->graph->count || b->count > DINIT_GRAPH_MAX) return 0;
     for (size_t i = 0; i < b->count; ++i) {
         const struct dinit_controller *c = &b->controllers[i];

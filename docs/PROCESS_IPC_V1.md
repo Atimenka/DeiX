@@ -115,6 +115,14 @@ execution and after the image starts. This limited whitelist covers only
 currently implemented private-process interfaces; it does not yet provide the
 full authority needed to preserve every legacy service.
 
+For private-worker starts, an unreaped managed zombie also reserves its service
+name. The atomic reservation returns -17 and the old PID until that zombie is
+reaped. Legacy in-kernel callers keep their existing behavior. The zombie listing
+does not include image or authority metadata, so the experimental userspace
+controller fails closed on a matching zombie rather than assuming it is safe
+to reap or automatically restarting it. A complete recovery protocol still
+needs authenticated provenance and restart-history handling.
+
 `0x4458000c` returns the current process's parent PID derived from the process
 table, or -1 if the current task has no running process record. Userspace
 cannot set its own parent PID through this interface.

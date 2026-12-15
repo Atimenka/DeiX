@@ -4,7 +4,7 @@
 enum { NOT_FOUND = -2, AGAIN = -11 };
 
 enum dinit_step_result dinit_controller_step(struct dinit_controller *c, const struct dinit_kernel *k, uint64_t now) {
-    if (!c || !k || !k->snapshot || !k->status || !k->reap || !k->start || !k->poll ||
+    if (!c || !k || !k->snapshot || !k->status || !k->reap || !k->start || !k->poll || !k->zombie ||
         !c->name || !c->name_len || c->name_len > 128) return DINIT_STEP_ERROR;
     struct dinit_service *s = &c->service;
     if (s->phase == DINIT_START_PENDING) {
@@ -45,6 +45,12 @@ enum dinit_step_result dinit_controller_step(struct dinit_controller *c, const s
     if (action == DINIT_EXHAUSTED) return DINIT_STEP_EXHAUSTED;
     if (action == DINIT_ADOPT) return DINIT_STEP_PROGRESS;
     if (action != DINIT_START) return DINIT_STEP_IDLE;
+    /* Without image/authority metadata a recovered zombie cannot be safely
+     * treated as this configured service. Do not erase it or start over it. */
+    uint32_t zombie_pid = 0; int32_t zombie_code = 0;
+    r = k->zombie(k->ctx, c->name, c->name_len, &zombie_pid, &zombie_code);
+    if (r == 0) return DINIT_STEP_CONFLICT;
+    if (r != NOT_FOUND) return DINIT_STEP_ERROR;
     /* The current kernel worker hardcodes UID 0. Do not launch an image
      * under a different identity than the policy requires. */
     if (s->desired.uid != 0) return DINIT_STEP_ERROR;

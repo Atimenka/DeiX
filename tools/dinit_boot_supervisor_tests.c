@@ -32,6 +32,9 @@ static int poll(void *ctx, uint64_t token, int32_t *result, uint32_t *pid) {
     if (!m->result[i]) { m->live[i]=1; m->state[i]=1; }
     return 0;
 }
+static int zombie(void *v, const char *n, size_t len, uint32_t *pid, int32_t *code) {
+    (void)v; (void)n; (void)len; (void)pid; (void)code; return -2;
+}
 static void setup(struct dinit_boot_graph *g, struct dinit_controller *c) {
     dinit_graph_init(g); static const char *names[]={"a","b","c"};
     for (size_t i=0;i<3;i++) {
@@ -42,7 +45,7 @@ static void setup(struct dinit_boot_graph *g, struct dinit_controller *c) {
 }
 static void exercise_success(void) {
     struct dinit_boot_graph g; struct dinit_controller c[3]; struct mock m={0}; setup(&g,c);
-    struct dinit_boot_supervisor b={&g,c,3}; struct dinit_kernel k={&m,snapshot,status,reap,start,poll};
+    struct dinit_boot_supervisor b={&g,c,3}; struct dinit_kernel k={&m,snapshot,status,reap,start,poll,zombie};
     for (int i=0;i<30;i++) assert(dinit_boot_step(&b,&k,(uint64_t)i)!=DINIT_BOOT_ERROR);
     assert(m.started[0]==1 && m.started[1]==0 && m.started[2]==1);
     assert(g.nodes[0].state==DINIT_GRAPH_RUNNING && g.nodes[2].state==DINIT_GRAPH_RUNNING);
@@ -59,7 +62,7 @@ static void exercise_failure(void) {
     struct dinit_boot_graph g; struct dinit_controller c[3]; struct mock m={0}; setup(&g,c); m.result[0]=-5;
     /* Adopt independent service c, but never start dependent b. */
     m.live[2]=1; m.state[2]=2;
-    struct dinit_boot_supervisor b={&g,c,3}; struct dinit_kernel k={&m,snapshot,status,reap,start,poll};
+    struct dinit_boot_supervisor b={&g,c,3}; struct dinit_kernel k={&m,snapshot,status,reap,start,poll,zombie};
     enum dinit_boot_result r=DINIT_BOOT_IDLE;
     for (int i=0;i<40 && r!=DINIT_BOOT_FAILED;i++) r=dinit_boot_step(&b,&k,(uint64_t)i);
     assert(r==DINIT_BOOT_FAILED && !m.started[1] && !m.started[2]);
@@ -69,7 +72,7 @@ static void exercise_failure(void) {
 static void exercise_early_exit(void) {
     struct dinit_boot_graph g; struct dinit_controller c[3]; struct mock m={0}; setup(&g,c);
     m.live[2]=1; m.state[2]=2;
-    struct dinit_boot_supervisor b={&g,c,3}; struct dinit_kernel k={&m,snapshot,status,reap,start,poll};
+    struct dinit_boot_supervisor b={&g,c,3}; struct dinit_kernel k={&m,snapshot,status,reap,start,poll,zombie};
     for (int i=0;i<20 && !m.live[0];i++) assert(dinit_boot_step(&b,&k,(uint64_t)i)!=DINIT_BOOT_ERROR);
     assert(m.live[0] && m.state[0]==1);
     m.state[0]=3; m.exit_code[0]=0;

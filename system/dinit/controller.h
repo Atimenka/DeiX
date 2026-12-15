@@ -14,6 +14,9 @@ struct dinit_kernel {
      * creates UID 0. The kernel revalidates all grants. */
     long (*start)(void *, const char *, size_t, const char *, size_t, uint64_t caps);
     int (*poll)(void *, uint64_t, int32_t *, uint32_t *);
+    /* 0 if an unreaped zombie of this name exists, -2 if none; other errors
+     * mean unknown. Its metadata is insufficient for automatic adoption. */
+    int (*zombie)(void *, const char *, size_t, uint32_t *pid, int32_t *code);
 };
 struct dinit_controller {
     struct dinit_service service;

@@ -14,10 +14,12 @@ struct abi_snapshot { uint32_t pid, state, uid, path_len; uint64_t caps; char pa
 struct abi_status { uint32_t pid, state; int32_t code; uint32_t has_exit; };
 struct abi_result { int32_t status; uint32_t pid; };
 struct abi_heartbeat { uint32_t health, has_last; uint64_t last, now; };
+struct abi_zombie { uint32_t pid, name_len; int32_t code; uint32_t reserved; char name[128]; };
 _Static_assert(sizeof(struct abi_snapshot) == 280, "ABI snapshot layout");
 _Static_assert(sizeof(struct abi_status) == 16, "ABI status layout");
 _Static_assert(sizeof(struct abi_result) == 8, "ABI result layout");
 _Static_assert(sizeof(struct abi_heartbeat) == 24, "ABI heartbeat layout");
+_Static_assert(sizeof(struct abi_zombie) == 144, "ABI zombie layout");
 static int snapshot(void *ctx, const char *name, size_t len, struct dinit_snapshot *out, char *path, size_t cap) {
     (void)ctx; struct abi_snapshot a;
     long r = call4(0x4458000f, (unsigned long)name, len, (unsigned long)&a, 0);
@@ -49,6 +51,22 @@ static int poll(void *ctx, uint64_t token, int32_t *status_out, uint32_t *pid) {
     if (ret != 0) return (int)ret;
     *status_out = r.status; *pid = r.pid; return 0;
 }
+static int zombie(void *ctx, const char *name, size_t len, uint32_t *pid, int32_t *code) {
+    (void)ctx; uint32_t cursor=0;
+    /* The current process table has 32 entries; bounded even during churn. */
+    for (unsigned i=0;i<64;++i) {
+        struct abi_zombie z;
+        long r=call4(0x44580015,cursor,(unsigned long)&z,0,0);
+        if (r!=0) return (int)r;
+        if (z.pid<=cursor || !z.name_len || z.name_len>sizeof(z.name) || z.reserved) return -5;
+        cursor=z.pid;
+        if (z.name_len==len) {
+            size_t j=0; while (j<len && z.name[j]==name[j]) ++j;
+            if (j==len) { *pid=z.pid; *code=z.code; return 0; }
+        }
+    }
+    return -11;
+}
 static int observe(void *ctx, uint32_t pid, uint64_t timeout, uint32_t *health) {
     (void)ctx; struct abi_heartbeat result;
     long r=call4(0x44580016,pid,timeout,(unsigned long)&result,0);
@@ -63,7 +81,7 @@ static int64_t config_read(void *ctx, void *out, size_t offset, size_t len, uint
     (void)ctx; return call4(0x44580012, (unsigned long)out, offset, len, gen);
 }
 void dinit_private_kernel(struct dinit_kernel *out) {
-    *out = (struct dinit_kernel){ 0, snapshot, status, reap, start, poll };
+    *out = (struct dinit_kernel){ 0, snapshot, status, reap, start, poll, zombie };
 }
 void dinit_private_config_io(struct dinit_config_io *out) {
     *out = (struct dinit_config_io){ 0, generation, config_read };

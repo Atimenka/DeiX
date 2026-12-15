@@ -158,7 +158,7 @@ fn execute(req: Request) -> (i32, u32) {
             if !process::pid_can_delegate(req.caller, req.grant) { return (-1, 0); }
             let spawn = process::SpawnRequest { name: String::from(name), uid: 0, parent: req.caller,
                 caps: req.grant, cwd: String::from("/userdata"), image_path: String::from(path) };
-            let pid = match process::spawn_managed(&spawn) {
+            let pid = match process::spawn_managed_no_zombie(&spawn) {
                 Ok(pid) => pid,
                 Err(ProcessError::AlreadyManaged(pid)) => return (-17, pid),
                 Err(_) => return (-12, 0),
