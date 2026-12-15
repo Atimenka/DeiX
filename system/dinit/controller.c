@@ -12,10 +12,11 @@ enum dinit_step_result dinit_controller_step(struct dinit_controller *c, const s
         int r = k->poll(k->ctx, s->token, &result, &pid);
         if (r == AGAIN) return DINIT_STEP_IDLE;
         if (r == NOT_FOUND) {
-            /* A lost/unknown token is not evidence that start failed. Rescan
-             * the identity before any new submission. */
-            s->token = 0; s->phase = DINIT_IDLE;
-            return DINIT_STEP_PROGRESS;
+            /* Unknown completion does not prove the operation has finished:
+             * a purged worker can still be starting a process. In particular,
+             * a missing live snapshot and zombie cannot establish failure.
+             * Retain the token and require explicit recovery, never resubmit. */
+            return DINIT_STEP_CONFLICT;
         }
         if (r != 0) return DINIT_STEP_ERROR;
         if (dinit_start_result(s, s->token, result, pid, now) != 0) return DINIT_STEP_ERROR;

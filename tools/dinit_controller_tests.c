@@ -52,8 +52,17 @@ int main(void) {
     m.reap_error=0; assert(dinit_controller_step(&c,&k,7)==DINIT_STEP_PROGRESS); assert(m.reaps==1);
     assert(dinit_controller_step(&c,&k,1006)==DINIT_STEP_IDLE);
     assert(dinit_controller_step(&c,&k,1007)==DINIT_STEP_PROGRESS); assert(m.starts==2);
-    m.poll_error=-2; assert(dinit_controller_step(&c,&k,1008)==DINIT_STEP_PROGRESS);
-    m.exists=1; m.state=2; assert(dinit_controller_step(&c,&k,1009)==DINIT_STEP_PROGRESS); assert(m.starts==2);
+    /* A missing result may still have a worker in flight. Neither a missing
+     * process nor a later live one authorizes a second start or adoption. */
+    m.poll_error=-2; m.exists=0;
+    assert(dinit_controller_step(&c,&k,1008)==DINIT_STEP_CONFLICT);
+    assert(c.service.phase==DINIT_START_PENDING && c.service.token==7 && m.starts==2);
+    assert(dinit_controller_step(&c,&k,1009)==DINIT_STEP_CONFLICT && m.starts==2);
+    m.exists=1; m.state=2;
+    assert(dinit_controller_step(&c,&k,1010)==DINIT_STEP_CONFLICT && m.starts==2);
+    /* If the original completion becomes available it can still be consumed. */
+    m.poll_error=0; m.result=0;
+    assert(dinit_controller_step(&c,&k,1011)==DINIT_STEP_PROGRESS && c.service.pid==41);
     /* The worker hardcodes UID 0 but accepts an explicitly scoped grant. */
     struct mock grant = {.pid=50, .state=2, .expected_grant=4};
     struct dinit_kernel kg = {&grant,snapshot,status,reap,start,poll,zombie};

@@ -4,7 +4,9 @@
 
 /* Nonblocking supervisor step. Kernel interactions are injected so this exact
  * control loop can be exercised without a running kernel. All results are
- * snapshots; the supervisor is the sole submitter for its service identity. */
+ * snapshots; the supervisor is the sole submitter for its service identity.
+ * Unknown start completions retain the pending token and return CONFLICT;
+ * explicit recovery is required before any new start. */
 struct dinit_kernel {
     void *ctx;
     int (*snapshot)(void *, const char *, size_t, struct dinit_snapshot *, char *, size_t);

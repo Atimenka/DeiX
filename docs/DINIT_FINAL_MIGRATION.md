@@ -63,13 +63,18 @@ verify it. This avoids silently launching over an observed exit but requires
 manual recovery and does not preserve restart history. An EEXIST result must
 be reconciled against the exact reported PID; if it has disappeared, the
 prototype reports a conflict instead of repeatedly submitting starts. Legacy
-kernel start behavior is unchanged. The kernel implementation remains authoritative.
+kernel start behavior is unchanged. A lost start-result token is also treated
+as an unresolved conflict: an in-flight worker could still create a process,
+so an empty snapshot is not permission to submit a replacement. The kernel
+implementation remains authoritative.
 
 The test-only ELF and other private probes target baseline x86-64 with general
 registers only. A CI QEMU #UD was traced to a BMI2 `shlx` instruction emitted
 by the CI compiler's defaults; relying on the host's CPU features or excluding
 SIMD registers alone is insufficient. QEMU must still verify the baseline
-build; the host simulator cannot establish that it works on the target CPU.
+build. CI runs 49543590062 and 49543599211 on commit 5f30ecf succeeded,
+including the QEMU boot and laptop smoke tests. This validates the test probe
+in those virtual machines, not a production Dinit boot or physical hardware.
 
 `manifest.{c,h}` parses a bounded subset of Nano-Core's service manifest and
 constructs a dependency graph transactionally. It recognizes the legacy
@@ -102,10 +107,9 @@ checks an explicitly delegated capability, blocks a dependent after an image
 load failure, re-adopts a live service, and exercises heartbeat-timeout policy. The QEMU laptop smoke scenario
 requires its success marker. This is a test of individual components, not a
 boot-time Dinit replacement; it must not be interpreted as migration completion.
-A QEMU run of the first probe failed with #UD (exit -6); inspection found SSE
-instructions in the generated probe while the boot code does not enable SSE
-state. The test build now uses `-mgeneral-regs-only` and verifies the result's
-disassembly. This change still requires a successful QEMU run.
+Earlier versions of the probe failed with #UD (exit -6). The test build now
+uses baseline x86-64 and `-mgeneral-regs-only`, and host checks reject SIMD and
+VEX/EVEX instructions. The subsequent QEMU boot and laptop smoke tests passed.
 
 ## Work required before the switch
 
