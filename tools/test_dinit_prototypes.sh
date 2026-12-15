@@ -38,3 +38,4 @@ if grep -Eq '%(xmm|ymm|zmm|mm[0-7])' "$work/probe.disasm"; then
     exit 1
 fi
 "$work/simulator" "$work/probe.elf"
+"$work/simulator" "$work/probe.elf" --zombie

@@ -21,6 +21,7 @@ static struct service services[8];
 static struct request requests[16];
 static long next_token=1;
 static unsigned next_pid=40, starts, stops, delegated;
+static int simulate_zombie;
 static uint64_t clock_ms;
 static unsigned long current_nr;
 static const char config[]="on boot\nmount erofs /dev/block/by-name/system /system ro\nmount ext2 /dev/block/by-name/userdata /userdata rw\n";
@@ -103,13 +104,18 @@ struct snapshot { uint32_t pid,state,uid,path_len; uint64_t caps; char path[256]
 struct status { uint32_t pid,state; int32_t code; uint32_t has_exit; };
 struct response { int32_t status; uint32_t pid; };
 struct heartbeat { uint32_t health,has_last; uint64_t last,now; };
+struct zombie { uint32_t pid,name_len; int32_t code; uint32_t reserved; char name[128]; };
 static long syscall_result(pid_t pid, struct user_regs_struct *r) {
     unsigned long nr=r->orig_rax, a=r->rdi, b=r->rsi, c=r->rdx, d=r->r10, e=r->r8;
     current_nr=nr;
     ++clock_ms;
     switch (nr) {
     case 0x44580005: return 0; /* heartbeat */
-    case 0x44580015: return -2; /* no unreaped zombies in this simulation */
+    case 0x44580015: {
+        if (!simulate_zombie || a>=99) return -2;
+        struct zombie z={.pid=99,.name_len=13,.code=37};
+        memcpy(z.name,"policy-test-a",13); transfer(pid,b,&z,sizeof(z),1); return 0;
+    }
     case 0x44580010: return (long)clock_ms;
     case 0x44580011: return 1;
     case 0x44580012: {
@@ -161,7 +167,10 @@ static long syscall_result(pid_t pid, struct user_regs_struct *r) {
     }
 }
 int main(int argc,char **argv) {
-    if (argc!=2) { fprintf(stderr,"usage: %s private-policy-test.elf\n",argv[0]); return 2; }
+    if (argc<2 || argc>3 || (argc==3 && strcmp(argv[2],"--zombie"))) {
+        fprintf(stderr,"usage: %s private-policy-test.elf [--zombie]\n",argv[0]); return 2;
+    }
+    simulate_zombie=argc==3;
     pid_t pid=fork(); if (pid<0) fail("fork");
     if (!pid) {
         if (ptrace(PTRACE_TRACEME,0,0,0)<0) fail("traceme");
@@ -177,10 +186,14 @@ int main(int argc,char **argv) {
         if (ptrace(PTRACE_SYSCALL,pid,0,0)<0) fail("syscall resume");
         if (waitpid(pid,&status,0)!=pid) fail("wait");
         if (WIFEXITED(status)) {
-            if (WEXITSTATUS(status)!=0 || starts!=3 || stops!=2 || delegated!=1) {
+            int expected_exit=simulate_zombie ? 8 : 0;
+            unsigned expected_starts=simulate_zombie ? 1 : 3;
+            unsigned expected_stops=simulate_zombie ? 0 : 2;
+            unsigned expected_delegated=simulate_zombie ? 0 : 1;
+            if (WEXITSTATUS(status)!=expected_exit || starts!=expected_starts || stops!=expected_stops || delegated!=expected_delegated) {
                 fprintf(stderr,"simulation failed: exit=%d starts=%u stops=%u delegated=%u\n",WEXITSTATUS(status),starts,stops,delegated); return 1;
             }
-            puts("dinit private PIE syscall simulation: OK"); return 0;
+            puts(simulate_zombie ? "dinit private PIE zombie conflict: OK" : "dinit private PIE syscall simulation: OK"); return 0;
         }
         if (!WIFSTOPPED(status) || WSTOPSIG(status)!=(SIGTRAP|0x80)) {
             struct user_regs_struct bad;
