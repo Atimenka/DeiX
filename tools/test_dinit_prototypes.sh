@@ -13,6 +13,7 @@ run controller system/dinit/reconcile.c system/dinit/controller.c tools/dinit_co
 run monitor system/dinit/reconcile.c system/dinit/controller.c system/dinit/monitor.c tools/dinit_monitor_tests.c
 run config system/dinit/config.c tools/dinit_config_tests.c
 run init_config system/dinit/init_config.c tools/dinit_init_config_tests.c
+run mount_policy system/dinit/init_config.c system/dinit/mount_policy.c tools/dinit_mount_policy_tests.c
 run graph system/dinit/boot_graph.c tools/dinit_boot_graph_tests.c
 run manifest system/dinit/boot_graph.c system/dinit/manifest.c tools/dinit_manifest_tests.c
 run manifest_fuzz system/dinit/boot_graph.c system/dinit/manifest.c tools/dinit_manifest_fuzz_tests.c
@@ -27,7 +28,7 @@ echo 'Dinit prototype freestanding compilation: OK'
 "$cc" -nostdlib -nostartfiles -static-pie -fPIE -ffreestanding -fno-builtin \
     -fno-stack-protector -mno-red-zone -mgeneral-regs-only -Os -Wall -Wextra -Werror \
     -Wl,--build-id=none -Wl,-z,noseparate-code -o "$work/probe.elf" \
-    tools/private_dinit_policy_test.c system/dinit/{boot_graph,boot_supervisor,controller,monitor,reconcile,config,init_config,manifest,private_abi}.c
+    tools/private_dinit_policy_test.c system/dinit/{boot_graph,boot_supervisor,controller,monitor,reconcile,config,init_config,mount_policy,manifest,private_abi}.c
 objdump -d "$work/probe.elf" > "$work/probe.disasm"
 if grep -Eq '%(xmm|ymm|zmm|mm[0-7])' "$work/probe.disasm"; then
     echo 'Dinit probe unexpectedly uses SIMD registers' >&2

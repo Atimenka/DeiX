@@ -141,7 +141,7 @@ if [ "${DEIX_TEST_ADDRESS_SPACE:-}" = "1" ]; then
         -fno-stack-protector -mno-red-zone -mgeneral-regs-only -Os -Wall -Wextra -Werror \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_dinit_policy_test.elf" tools/private_dinit_policy_test.c \
-        system/dinit/{boot_graph,boot_supervisor,controller,monitor,reconcile,config,init_config,manifest,private_abi}.c
+        system/dinit/{boot_graph,boot_supervisor,controller,monitor,reconcile,config,init_config,mount_policy,manifest,private_abi}.c
 fi
 
 echo "==> [2d/8] Готовим загрузочное лого (assets/logo.dxlg или assets/logo.png -> DXLG+RLE)"

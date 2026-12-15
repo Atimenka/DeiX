@@ -46,7 +46,14 @@ jobs:
         run: python3 tools/check_partition_map.py
 
       - name: Dinit userspace prototype tests
-        run: bash tools/test_dinit_prototypes.sh
+        run: |
+          if bash tools/test_dinit_prototypes.sh > /tmp/dinit-test.log 2>&1; then
+            cat /tmp/dinit-test.log
+          else
+            cat /tmp/dinit-test.log
+            python3 tools/annotate_dinit_tests.py /tmp/dinit-test.log
+            exit 1
+          fi
 
       # ---------- 3. Rust nightly ----------
       - name: Install Rust nightly
@@ -207,6 +214,7 @@ jobs:
 
       # ---------- 6. Smoke-тест: загрузка до маркера ядра ----------
       - name: QEMU boot smoke test
+        id: qemu_boot
         timeout-minutes: 5
         run: |
           # Ядро не завершает работу само, поэтому QEMU останавливается
@@ -235,7 +243,7 @@ jobs:
           fi
 
       - name: Annotate private VM test failures
-        if: failure()
+        if: failure() && steps.qemu_boot.conclusion == 'failure'
         run: python3 tools/annotate_vm_tests.py qemu_disk.log /tmp/qemu_laptop_smoke.log
 
       # ---------- 7. Регрессия: первый и повторные запуски (персистентность) ----------
@@ -273,12 +281,13 @@ jobs:
           retention-days: 7
 
       - name: QEMU laptop-like USB boot with AHCI and HDA
+        id: qemu_laptop
         timeout-minutes: 5
         run: |
           DEIX_USB_IMAGE=/tmp/deix-usb-factory.img python3 tools/qemu_laptop_smoke.py
 
       - name: Annotate private VM tests on laptop smoke failure
-        if: failure()
+        if: failure() && steps.qemu_laptop.conclusion == 'failure'
         run: python3 tools/annotate_vm_tests.py /tmp/qemu_laptop_smoke.log
 
       - name: Upload laptop-like boot log

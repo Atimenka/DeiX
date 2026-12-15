@@ -74,6 +74,9 @@ completion before scheduling restart backoff, and fails closed on lost or
 inconsistent stop results. Host tests cover saturation, timeout, natural exit
 races and stale/unknown results. It does not watch Dinit itself, reconcile
 lost requests across a manager restart, or implement manual stop/shutdown.
+`mount_policy.{c,h}` mirrors the current Vault decisions for `/system` and
+`/userdata` and tests invalid input and rejections; it does not perform mounts,
+authenticate devices, or replace Core-side enforcement.
 
 For test images only, `tools/private_dinit_policy_test.c` links the actual
 freestanding prototype and runs it in a separate private ELF against the real

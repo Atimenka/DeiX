@@ -4,6 +4,7 @@
 #include "../system/dinit/private_abi.h"
 #include "../system/dinit/init_config.h"
 #include "../system/dinit/manifest.h"
+#include "../system/dinit/mount_policy.h"
 
 /* Freestanding structure assignments can emit these functions at -Os. */
 void *memcpy(void *dst, const void *src, size_t n) {
@@ -58,7 +59,9 @@ __attribute__((noreturn)) void _start(void) {
     size_t len=0; uint64_t gen=0;
     if (dinit_config_read(&io,config,sizeof(config),&len,&gen) || !gen ||
         dinit_parse_init(config,len,&parsed) || parsed.count != 2) finish(1);
-    if (dinit_private_heartbeat()) finish(2);
+    if (dinit_mount_check(config,len,&parsed.commands[0])!=DINIT_MOUNT_ALLOWED ||
+        dinit_mount_check(config,len,&parsed.commands[1])!=DINIT_MOUNT_ALLOWED ||
+        dinit_private_heartbeat()) finish(2);
     if (dinit_manifest_parse(manifest_text,sizeof(manifest_text)-1,&manifest) || manifest.count!=4 ||
         dinit_manifest_graph(manifest_text,sizeof(manifest_text)-1,&manifest,&graph)) finish(3);
     for (size_t i=0;i<4;++i) {
