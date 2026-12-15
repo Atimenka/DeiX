@@ -16,19 +16,22 @@ run init_config system/dinit/init_config.c tools/dinit_init_config_tests.c
 run mount_policy system/dinit/init_config.c system/dinit/mount_policy.c tools/dinit_mount_policy_tests.c
 run graph system/dinit/boot_graph.c tools/dinit_boot_graph_tests.c
 run manifest system/dinit/boot_graph.c system/dinit/manifest.c tools/dinit_manifest_tests.c
+run manifest_plan system/dinit/boot_graph.c system/dinit/manifest.c system/dinit/manifest_plan.c tools/dinit_manifest_plan_tests.c
 run manifest_fuzz system/dinit/boot_graph.c system/dinit/manifest.c tools/dinit_manifest_fuzz_tests.c
 run boot_supervisor system/dinit/boot_graph.c system/dinit/boot_supervisor.c system/dinit/controller.c system/dinit/reconcile.c tools/dinit_boot_supervisor_tests.c
 for source in system/dinit/*.c; do
+    echo "Freestanding compile: $source"
     "$cc" -std=c11 -Wall -Wextra -Werror -ffreestanding -fPIE -fno-stack-protector -mno-red-zone -c "$source" -o "$work/$(basename "$source").o"
 done
 echo 'Dinit prototype freestanding compilation: OK'
 # The simulator executes the test-only PIE under Linux ptrace with mocked
 # syscalls; it is not a substitute for a real DeiX/QEMU execution.
+echo 'Building private ABI simulator'
 "$cc" -std=c11 -Wall -Wextra -Werror -O2 tools/dinit_private_abi_sim.c -o "$work/simulator"
 "$cc" -nostdlib -nostartfiles -static-pie -fPIE -ffreestanding -fno-builtin \
-    -fno-stack-protector -mno-red-zone -mgeneral-regs-only -Os -Wall -Wextra -Werror \
+    -DDEIX_DINIT_TEST_IMAGES=1 -fno-stack-protector -mno-red-zone -mgeneral-regs-only -Os -Wall -Wextra -Werror \
     -Wl,--build-id=none -Wl,-z,noseparate-code -o "$work/probe.elf" \
-    tools/private_dinit_policy_test.c system/dinit/{boot_graph,boot_supervisor,controller,monitor,reconcile,config,init_config,mount_policy,manifest,private_abi}.c
+    tools/private_dinit_policy_test.c system/dinit/{boot_graph,boot_supervisor,controller,monitor,reconcile,config,init_config,mount_policy,manifest,manifest_plan,private_abi}.c
 objdump -d "$work/probe.elf" > "$work/probe.disasm"
 if grep -Eq '%(xmm|ymm|zmm|mm[0-7])' "$work/probe.disasm"; then
     echo 'Dinit probe unexpectedly uses SIMD registers' >&2

@@ -3,7 +3,7 @@
 #include "../system/dinit/boot_supervisor.h"
 #include "../system/dinit/private_abi.h"
 #include "../system/dinit/init_config.h"
-#include "../system/dinit/manifest.h"
+#include "../system/dinit/manifest_plan.h"
 #include "../system/dinit/mount_policy.h"
 
 /* Freestanding structure assignments can emit these functions at -Os. */
@@ -32,7 +32,7 @@ static struct dinit_manifest manifest;
 static struct dinit_boot_graph graph;
 static const unsigned char manifest_text[] =
     "[service]\nname=policy-test-a\nspawn=elf:/system/tests/private_managed_probe.elf\n"
-    "[service]\nname=policy-test-b\nspawn=elf:/system/tests/private_managed_probe.elf\ndeps=policy-test-a\n"
+    "[service]\nname=policy-test-b\nspawn=elf:/system/tests/private_managed_probe.elf\ndeps=policy-test-a\nrestart=on-fail\n"
     "[service]\nname=policy-test-bad\nspawn=elf:/system/tests/absent-policy-test.elf\n"
     "[service]\nname=policy-test-blocked\nspawn=elf:/system/tests/private_managed_probe.elf\ndeps=policy-test-bad\n";
 static struct dinit_controller controllers[4];
@@ -63,16 +63,10 @@ __attribute__((noreturn)) void _start(void) {
         dinit_mount_check(config,len,&parsed.commands[1])!=DINIT_MOUNT_ALLOWED ||
         dinit_private_heartbeat()) finish(2);
     if (dinit_manifest_parse(manifest_text,sizeof(manifest_text)-1,&manifest) || manifest.count!=4 ||
-        dinit_manifest_graph(manifest_text,sizeof(manifest_text)-1,&manifest,&graph)) finish(3);
-    for (size_t i=0;i<4;++i) {
-        struct dinit_manifest_slice spawn=manifest.services[i].spawn;
-        if (spawn.length<=4 || manifest_text[spawn.offset]!='e' || manifest_text[spawn.offset+1]!='l' ||
-            manifest_text[spawn.offset+2]!='f' || manifest_text[spawn.offset+3]!=':') finish(4);
-        const char *image=(const char *)manifest_text+spawn.offset+4;
-        controllers[i].name=names[i]; controllers[i].name_len=length(names[i]);
-        controllers[i].service.desired=(struct dinit_identity){image,spawn.length-4,0,i==1 ? (1u<<10) : 0};
-        controllers[i].service.max_failures=1;
-    }
+        dinit_manifest_plan(manifest_text,sizeof(manifest_text)-1,&manifest,&graph,controllers,4)) finish(3);
+    /* Explicit grant from the test harness, never inferred from the manifest. */
+    controllers[1].service.desired.caps=(1u<<10);
+    for (size_t i=0;i<4;++i) controllers[i].service.max_failures=1;
     struct dinit_boot_supervisor boot={&graph,controllers,4};
     enum dinit_boot_result result=DINIT_BOOT_IDLE;
     for (unsigned i=0;i<1000000 && result!=DINIT_BOOT_FAILED;++i) {

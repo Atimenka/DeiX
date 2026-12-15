@@ -65,8 +65,12 @@ still require an appropriately scoped Core interface. Unlike the legacy parser,
 this safety-oriented prototype rejects duplicate recognized keys, malformed
 recognized values, oversized manifests and duplicate service names instead of
 silently accepting them. These differences need an explicit compatibility
-policy before switching the live system. Tests cover the built-in manifest,
-missing/cyclic dependencies, limits and deterministic malformed-input cases.
+policy before switching the live system. `manifest_plan.{c,h}` can turn the
+supported private ELF subset into controllers with zero delegated capabilities;
+it explicitly rejects built-in tasks, legacy MEX and unsafe image paths. The
+current Nano-Core built-ins therefore cannot be switched to this plan yet.
+Tests cover the built-in manifest, missing/cyclic dependencies, limits and
+deterministic malformed-input cases.
 
 `monitor.{c,h}` adds a userspace heartbeat-policy prototype over the private
 ABI. It submits an exact-name-and-PID stop on timeout, consumes the asynchronous

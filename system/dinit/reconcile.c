@@ -13,7 +13,7 @@ static void failure(struct dinit_service *s, uint64_t now) {
     if (s->failures != UINT32_MAX) s->failures++;
     s->pid = 0;
     s->token = 0;
-    if (!s->max_failures || s->failures >= s->max_failures) { s->phase = DINIT_FAILED; return; }
+    if (s->policy == DINIT_NEVER || !s->max_failures || s->failures >= s->max_failures) { s->phase = DINIT_FAILED; return; }
     /* Match the existing supervisor's first crash delay of 1000ms. */
     uint64_t delay = 1000;
     for (uint32_t i = 1; i < s->failures && delay < 10000; i++) delay = delay > 5000 ? 10000 : delay * 2;
@@ -52,7 +52,7 @@ int dinit_start_result(struct dinit_service *s, uint64_t token, int status, uint
 }
 void dinit_process_exited(struct dinit_service *s, uint32_t pid, int32_t code, uint64_t now) {
     if (!s || s->phase != DINIT_RUNNING || !pid || s->pid != pid) return;
-    if (code == 0 && s->policy == DINIT_ON_FAILURE) { s->pid = 0; s->phase = DINIT_EXITED; return; }
+    if (s->policy == DINIT_NEVER || (code == 0 && s->policy == DINIT_ON_FAILURE)) { s->pid = 0; s->phase = DINIT_EXITED; return; }
     if (now >= s->started_at && now - s->started_at >= 30000) s->failures = 0;
     failure(s, now);
 }

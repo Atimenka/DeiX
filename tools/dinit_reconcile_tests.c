@@ -42,5 +42,11 @@ int main(void) {
     assert(dinit_reconcile(&s, 0, 0, 1000) == DINIT_WAIT);
     s = fresh(); s.phase = DINIT_RUNNING; s.pid = 3; s.policy = DINIT_ALWAYS;
     dinit_process_exited(&s, 3, 0, 100); assert(s.phase == DINIT_BACKOFF);
+    s = fresh(); s.policy = DINIT_NEVER; s.phase = DINIT_RUNNING; s.pid = 3;
+    dinit_process_exited(&s, 3, 1, 100); assert(s.phase == DINIT_EXITED);
+    assert(dinit_reconcile(&s, 0, 0, 1000) == DINIT_WAIT);
+    s = fresh(); s.policy = DINIT_NEVER;
+    assert(dinit_start_submitted(&s, 55, 0) == 0);
+    assert(dinit_start_result(&s, 55, -5, 0, 0) == 0 && s.phase == DINIT_FAILED);
     puts("dinit reconciliation policy: OK");
 }
