@@ -22,12 +22,17 @@ static struct request requests[16];
 static long next_token=1;
 static unsigned next_pid=40, starts, stops, delegated;
 static uint64_t clock_ms;
+static unsigned long current_nr;
 static const char config[]="on boot\nmount erofs /dev/block/by-name/system /system ro\nmount ext2 /dev/block/by-name/userdata /userdata rw\n";
 static void fail(const char *s) { perror(s); exit(1); }
 static void transfer(pid_t pid, uint64_t addr, void *buf, size_t n, int write_remote) {
     struct iovec local={buf,n}, remote={(void *)(uintptr_t)addr,n};
     ssize_t done=write_remote ? process_vm_writev(pid,&local,1,&remote,1,0) : process_vm_readv(pid,&local,1,&remote,1,0);
-    if (done!=(ssize_t)n) fail("process_vm transfer");
+    if (done!=(ssize_t)n) {
+        fprintf(stderr,"transfer: syscall=0x%lx address=0x%llx size=%zu write=%d done=%zd errno=%d\n",
+            current_nr,(unsigned long long)addr,n,write_remote,done,errno);
+        fail("process_vm transfer");
+    }
 }
 static void apply_relative_relocations(pid_t pid, const char *filename) {
     char maps_path[64]; snprintf(maps_path,sizeof(maps_path),"/proc/%ld/maps",(long)pid);
@@ -55,7 +60,11 @@ static void apply_relative_relocations(pid_t pid, const char *filename) {
     for (size_t i=0;i<rela_size/sizeof(Elf64_Rela);i++) {
         Elf64_Rela rel; if (fseek(f,(long)(offset+i*sizeof(rel)),SEEK_SET) || fread(&rel,sizeof(rel),1,f)!=1) fail("read RELA");
         if (ELF64_R_TYPE(rel.r_info)!=R_X86_64_RELATIVE || ELF64_R_SYM(rel.r_info)) { fprintf(stderr,"unsupported relocation\n"); exit(1); }
-        uint64_t value=base+(uint64_t)rel.r_addend; transfer(pid,base+rel.r_offset,&value,sizeof(value),1);
+        uint64_t value=base+(uint64_t)rel.r_addend;
+        /* The kernel loader writes through kernel page mappings, including
+         * RELRO. Linux may map those pages read-only at exec, so use ptrace's
+         * forced write here rather than the syscall emulation's user copy. */
+        if (ptrace(PTRACE_POKEDATA,pid,(void *)(uintptr_t)(base+rel.r_offset),(void *)(uintptr_t)value)<0) fail("write RELA");
     }
     fclose(f);
 }
@@ -83,6 +92,7 @@ struct response { int32_t status; uint32_t pid; };
 struct heartbeat { uint32_t health,has_last; uint64_t last,now; };
 static long syscall_result(pid_t pid, struct user_regs_struct *r) {
     unsigned long nr=r->orig_rax, a=r->rdi, b=r->rsi, c=r->rdx, d=r->r10, e=r->r8;
+    current_nr=nr;
     ++clock_ms;
     switch (nr) {
     case 0x44580005: return 0; /* heartbeat */
