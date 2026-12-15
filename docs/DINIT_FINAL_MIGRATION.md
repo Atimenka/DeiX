@@ -108,6 +108,12 @@ duplicate entries. The test-only ELF exercises one observation through the real
 private ABI. It does not supervise Dinit, stop dependants on later failures,
 implement readiness/shutdown, or recover persistent state; callers must consume
 and act on individual results. It is not used for production boot.
+`stop.{c,h}` adds a single-owner explicit stop operation for a tracked running
+service: it waits for the PID-bound worker result or a verified natural exit,
+then leaves the controller exited rather than scheduling an automatic restart.
+Unknown results and missing status fail closed. It does not cancel a pending
+start, adopt an unknown service, order shutdown, or prevent misuse by concurrent
+owners. The test-only ELF exercises the operation; it is not a production CLI.
 `mount_policy.{c,h}` mirrors the current Vault decisions for `/system` and
 `/userdata` and tests invalid input and rejections; it does not perform mounts,
 authenticate devices, or replace Core-side enforcement.

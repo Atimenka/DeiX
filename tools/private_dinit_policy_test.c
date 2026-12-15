@@ -2,6 +2,7 @@
  * not a replacement supervisor and never runs in a production image. */
 #include "../system/dinit/boot_supervisor.h"
 #include "../system/dinit/fleet.h"
+#include "../system/dinit/stop.h"
 #include "../system/dinit/private_abi.h"
 #include "../system/dinit/init_config.h"
 #include "../system/dinit/manifest_plan.h"
@@ -40,20 +41,6 @@ static struct dinit_controller controllers[4];
 static const char *const names[] = {"policy-test-a", "policy-test-b", "policy-test-bad", "policy-test-blocked"};
 static const char path[] = "/system/tests/private_managed_probe.elf";
 static size_t length(const char *p) { size_t n=0; while (p[n]) ++n; return n; }
-static int stop_service(const struct dinit_kernel *k, unsigned index) {
-    struct dinit_service *s=&controllers[index].service;
-    if (!s->pid) return -1;
-    long token=call4(0x44580009, (unsigned long)names[index], length(names[index]), s->pid, 0);
-    if (token <= 0) return -1;
-    for (unsigned i=0; i<500000; ++i) {
-        int32_t result=0; uint32_t pid=0;
-        int r=k->poll(k->ctx,(uint64_t)token,&result,&pid);
-        if (r==0) return result == 0 && pid == s->pid ? 0 : -1;
-        if (r!=-11) return -1;
-        __asm__ volatile("pause");
-    }
-    return -1;
-}
 __attribute__((noreturn)) void _start(void) {
     struct dinit_kernel k; struct dinit_config_io io;
     dinit_private_kernel(&k); dinit_private_config_io(&io);
@@ -109,6 +96,15 @@ __attribute__((noreturn)) void _start(void) {
         __asm__ volatile("pause");
     }
     if (controllers[1].service.phase!=DINIT_BACKOFF || controllers[1].service.failures!=1 || monitor.stop_token) finish(13);
-    if (stop_service(&k,0)) finish(14);
+    /* Explicit stop uses a separate single-owner operation, and must not
+     * schedule the service for restart. */
+    struct dinit_stop stop={.controller=&controllers[0]};
+    enum dinit_stop_result stopped=DINIT_STOP_IDLE;
+    for (unsigned i=0;i<500000 && stopped!=DINIT_STOP_DONE;++i) {
+        stopped=dinit_stop_step(&stop,&k,&mio);
+        if (stopped==DINIT_STOP_ERROR || stopped==DINIT_STOP_UNCERTAIN) finish(14);
+        __asm__ volatile("pause");
+    }
+    if (stopped!=DINIT_STOP_DONE || controllers[0].service.phase!=DINIT_EXITED) finish(14);
     finish(0);
 }
