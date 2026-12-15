@@ -7,7 +7,7 @@
 struct dinit_identity { const char *path; size_t path_len; uint32_t uid; uint64_t caps; };
 struct dinit_snapshot { struct dinit_identity identity; uint32_t pid; uint32_t state; };
 enum dinit_action { DINIT_WAIT, DINIT_START, DINIT_ADOPT, DINIT_CONFLICT, DINIT_EXHAUSTED };
-enum dinit_phase { DINIT_IDLE, DINIT_START_PENDING, DINIT_RUNNING, DINIT_BACKOFF, DINIT_FAILED, DINIT_EXITED };
+enum dinit_phase { DINIT_IDLE, DINIT_START_PENDING, DINIT_RUNNING, DINIT_BACKOFF, DINIT_FAILED, DINIT_EXITED, DINIT_VERIFY_CONFLICT };
 enum dinit_restart_policy { DINIT_ON_FAILURE, DINIT_ALWAYS, DINIT_UNLESS_STOPPED, DINIT_NEVER };
 struct dinit_service {
     struct dinit_identity desired;

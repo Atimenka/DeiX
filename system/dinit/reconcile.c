@@ -28,10 +28,13 @@ enum dinit_action dinit_reconcile(struct dinit_service *s, int exists, const str
     if (exists < 0) return DINIT_WAIT;
     if (exists) {
         if (!snap || !snap->pid || (snap->state != 1 && snap->state != 2) || !same_identity(&s->desired, &snap->identity)) return DINIT_CONFLICT;
-        if (s->phase == DINIT_RUNNING && s->pid != snap->pid) return DINIT_CONFLICT;
+        if ((s->phase == DINIT_RUNNING || s->phase == DINIT_VERIFY_CONFLICT) && s->pid != snap->pid) return DINIT_CONFLICT;
         if (s->phase != DINIT_RUNNING) { s->started_at = now; s->pid = snap->pid; s->phase = DINIT_RUNNING; return DINIT_ADOPT; }
         return DINIT_WAIT;
     }
+    /* EEXIST followed by an absent live snapshot may indicate an unreaped
+     * zombie or a race. Do not loop submitting requests or assume failure. */
+    if (s->phase == DINIT_VERIFY_CONFLICT) return DINIT_CONFLICT;
     /* Never interpret a lookup race as an exit: explicit exit/status required. */
     if (s->phase == DINIT_RUNNING) return DINIT_WAIT;
     if (s->phase == DINIT_BACKOFF && now < s->retry_at) return DINIT_WAIT;
@@ -46,8 +49,11 @@ int dinit_start_result(struct dinit_service *s, uint64_t token, int status, uint
     if (!s || s->phase != DINIT_START_PENDING || !token || token != s->token) return -1;
     s->token = 0;
     if (status == 0 && pid) { s->pid = pid; s->phase = DINIT_RUNNING; s->started_at = now; return 0; }
-    /* EEXIST is not proof of identity; reconcile through a fresh snapshot. */
-    if (status == -17) { s->phase = DINIT_IDLE; return 0; }
+    /* EEXIST is not proof of identity; reconcile the exact reported PID. */
+    if (status == -17) {
+        if (!pid) { s->phase = DINIT_FAILED; return -1; }
+        s->pid = pid; s->phase = DINIT_VERIFY_CONFLICT; return 0;
+    }
     failure(s, now); return 0;
 }
 void dinit_process_exited(struct dinit_service *s, uint32_t pid, int32_t code, uint64_t now) {

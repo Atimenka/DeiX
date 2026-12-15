@@ -60,8 +60,10 @@ The private worker now atomically refuses to reserve a service name while an
 unreaped managed zombie has that name. The prototype detects such a zombie and
 fails closed, since the current zombie listing lacks the metadata needed to
 verify it. This avoids silently launching over an observed exit but requires
-manual recovery and does not preserve restart history. Legacy kernel start
-behavior is unchanged. The kernel implementation remains authoritative.
+manual recovery and does not preserve restart history. An EEXIST result must
+be reconciled against the exact reported PID; if it has disappeared, the
+prototype reports a conflict instead of repeatedly submitting starts. Legacy
+kernel start behavior is unchanged. The kernel implementation remains authoritative.
 
 `manifest.{c,h}` parses a bounded subset of Nano-Core's service manifest and
 constructs a dependency graph transactionally. It recognizes the legacy

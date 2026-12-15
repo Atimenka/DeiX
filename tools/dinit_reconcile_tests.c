@@ -17,6 +17,9 @@ int main(void) {
     assert(dinit_reconcile(&s, 0, 0, 0) == DINIT_WAIT);
     assert(dinit_start_result(&s, 8, 0, 42, 0) == -1);
     assert(dinit_start_result(&s, 9, -17, 42, 0) == 0);
+    assert(s.phase == DINIT_VERIFY_CONFLICT && s.pid == 42);
+    assert(dinit_reconcile(&s, 0, 0, 0) == DINIT_CONFLICT);
+    snap.pid = 43; assert(dinit_reconcile(&s, 1, &snap, 0) == DINIT_CONFLICT); snap.pid = 42;
     snap.identity.caps = 5;
     assert(dinit_reconcile(&s, 1, &snap, 0) == DINIT_CONFLICT);
     snap.identity.caps = 4;
@@ -45,6 +48,8 @@ int main(void) {
     s = fresh(); s.policy = DINIT_NEVER; s.phase = DINIT_RUNNING; s.pid = 3;
     dinit_process_exited(&s, 3, 1, 100); assert(s.phase == DINIT_EXITED);
     assert(dinit_reconcile(&s, 0, 0, 1000) == DINIT_WAIT);
+    s = fresh(); assert(dinit_start_submitted(&s, 54, 0) == 0);
+    assert(dinit_start_result(&s, 54, -17, 0, 0) == -1 && s.phase == DINIT_FAILED);
     s = fresh(); s.policy = DINIT_NEVER;
     assert(dinit_start_submitted(&s, 55, 0) == 0);
     assert(dinit_start_result(&s, 55, -5, 0, 0) == 0 && s.phase == DINIT_FAILED);
