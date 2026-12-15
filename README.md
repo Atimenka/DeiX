@@ -8,7 +8,12 @@ A next-generation OS for `x86_64` with a modular graphical shell, an immutable *
 
 ---
 
-## 🌐 Website and database
+## 🌐 Website and community
+
+- Website: [www.deix.work.gd](http://www.deix.work.gd)
+- Reddit: [https://www.reddit.com/r/DeiXOS/](https://www.reddit.com/r/DeiXOS/)
+
+### Website code and database
 
 The website deployed to Vercel lives in `web/` (production builds from this
 directory), the Supabase schema migrations live in `supabase/`. API tests:
