@@ -82,6 +82,10 @@ checks an explicitly delegated capability, blocks a dependent after an image
 load failure, re-adopts a live service, and exercises heartbeat-timeout policy. The QEMU laptop smoke scenario
 requires its success marker. This is a test of individual components, not a
 boot-time Dinit replacement; it must not be interpreted as migration completion.
+A QEMU run of the first probe failed with #UD (exit -6); inspection found SSE
+instructions in the generated probe while the boot code does not enable SSE
+state. The test build now uses `-mgeneral-regs-only` and verifies the result's
+disassembly. This change still requires a successful QEMU run.
 
 ## Work required before the switch
 

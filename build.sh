@@ -138,7 +138,7 @@ if [ "${DEIX_TEST_ADDRESS_SPACE:-}" = "1" ]; then
     # Integration probe for the freestanding policy components. This is not
     # the production Dinit ELF and is included in test images only.
     gcc -nostdlib -nostartfiles -static-pie -fPIE -ffreestanding -fno-builtin \
-        -fno-stack-protector -mno-red-zone -Os -Wall -Wextra -Werror \
+        -fno-stack-protector -mno-red-zone -mgeneral-regs-only -Os -Wall -Wextra -Werror \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_dinit_policy_test.elf" tools/private_dinit_policy_test.c \
         system/dinit/{boot_graph,boot_supervisor,controller,monitor,reconcile,config,init_config,manifest,private_abi}.c

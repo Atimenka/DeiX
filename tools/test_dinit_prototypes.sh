@@ -21,3 +21,16 @@ for source in system/dinit/*.c; do
     "$cc" -std=c11 -Wall -Wextra -Werror -ffreestanding -fPIE -fno-stack-protector -mno-red-zone -c "$source" -o "$work/$(basename "$source").o"
 done
 echo 'Dinit prototype freestanding compilation: OK'
+# The simulator executes the test-only PIE under Linux ptrace with mocked
+# syscalls; it is not a substitute for a real DeiX/QEMU execution.
+"$cc" -std=c11 -Wall -Wextra -Werror -O2 tools/dinit_private_abi_sim.c -o "$work/simulator"
+"$cc" -nostdlib -nostartfiles -static-pie -fPIE -ffreestanding -fno-builtin \
+    -fno-stack-protector -mno-red-zone -mgeneral-regs-only -Os -Wall -Wextra -Werror \
+    -Wl,--build-id=none -Wl,-z,noseparate-code -o "$work/probe.elf" \
+    tools/private_dinit_policy_test.c system/dinit/{boot_graph,boot_supervisor,controller,monitor,reconcile,config,init_config,manifest,private_abi}.c
+objdump -d "$work/probe.elf" > "$work/probe.disasm"
+if grep -Eq '%(xmm|ymm|zmm|mm[0-7])' "$work/probe.disasm"; then
+    echo 'Dinit probe unexpectedly uses SIMD registers' >&2
+    exit 1
+fi
+"$work/simulator" "$work/probe.elf"
