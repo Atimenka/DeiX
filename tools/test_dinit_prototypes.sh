@@ -11,6 +11,7 @@ run() { local name=$1; shift; "$cc" "${flags[@]}" "$@" -o "$work/$name"; "$work/
 run reconcile system/dinit/reconcile.c tools/dinit_reconcile_tests.c
 run controller system/dinit/reconcile.c system/dinit/controller.c tools/dinit_controller_tests.c
 run monitor system/dinit/reconcile.c system/dinit/controller.c system/dinit/monitor.c tools/dinit_monitor_tests.c
+run fleet system/dinit/reconcile.c system/dinit/controller.c system/dinit/monitor.c system/dinit/fleet.c tools/dinit_fleet_tests.c
 run config system/dinit/config.c tools/dinit_config_tests.c
 run init_config system/dinit/init_config.c tools/dinit_init_config_tests.c
 run mount_policy system/dinit/init_config.c system/dinit/mount_policy.c tools/dinit_mount_policy_tests.c
@@ -31,7 +32,7 @@ echo 'Building private ABI simulator'
 "$cc" -march=x86-64 -mtune=generic -nostdlib -nostartfiles -static-pie -fPIE -ffreestanding -fno-builtin \
     -DDEIX_DINIT_TEST_IMAGES=1 -fno-stack-protector -mno-red-zone -mgeneral-regs-only -Os -Wall -Wextra -Werror \
     -Wl,--build-id=none -Wl,-z,noseparate-code -o "$work/probe.elf" \
-    tools/private_dinit_policy_test.c system/dinit/{boot_graph,boot_supervisor,controller,monitor,reconcile,config,init_config,mount_policy,manifest,manifest_plan,private_abi}.c
+    tools/private_dinit_policy_test.c system/dinit/{boot_graph,boot_supervisor,controller,monitor,fleet,reconcile,config,init_config,mount_policy,manifest,manifest_plan,private_abi}.c
 objdump -d "$work/probe.elf" > "$work/probe.disasm"
 if grep -Eq '%(xmm|ymm|zmm|mm[0-7])' "$work/probe.disasm"; then
     echo 'Dinit probe unexpectedly uses SIMD registers' >&2

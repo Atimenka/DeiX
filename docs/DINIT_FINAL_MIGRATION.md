@@ -96,6 +96,14 @@ completion before scheduling restart backoff, and fails closed on lost or
 inconsistent stop results. Host tests cover saturation, timeout, natural exit
 races and stale/unknown results. It does not watch Dinit itself, reconcile
 lost requests across a manager restart, or implement manual stop/shutdown.
+`fleet.{c,h}` is a bounded round-robin post-bootstrap dispatcher: each step
+observes one controller, optionally including its heartbeat monitor, and reports
+that service's result without starving others on conflict or uncertainty. Host
+tests cover crash/backoff/restart, lost stop results, fairness, and invalid or
+duplicate entries. The test-only ELF exercises one observation through the real
+private ABI. It does not supervise Dinit, propagate dependency health after
+startup, implement readiness/shutdown, or recover persistent state; callers
+must consume and act on individual results. It is not used for production boot.
 `mount_policy.{c,h}` mirrors the current Vault decisions for `/system` and
 `/userdata` and tests invalid input and rejections; it does not perform mounts,
 authenticate devices, or replace Core-side enforcement.
