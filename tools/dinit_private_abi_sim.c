@@ -187,8 +187,8 @@ int main(int argc,char **argv) {
         if (waitpid(pid,&status,0)!=pid) fail("wait");
         if (WIFEXITED(status)) {
             int expected_exit=simulate_zombie ? 8 : 0;
-            unsigned expected_starts=simulate_zombie ? 1 : 3;
-            unsigned expected_stops=simulate_zombie ? 0 : 2;
+            unsigned expected_starts=simulate_zombie ? 1 : 5;
+            unsigned expected_stops=simulate_zombie ? 0 : 4;
             unsigned expected_delegated=simulate_zombie ? 0 : 1;
             if (WEXITSTATUS(status)!=expected_exit || starts!=expected_starts || stops!=expected_stops || delegated!=expected_delegated) {
                 fprintf(stderr,"simulation failed: exit=%d starts=%u stops=%u delegated=%u\n",WEXITSTATUS(status),starts,stops,delegated); return 1;

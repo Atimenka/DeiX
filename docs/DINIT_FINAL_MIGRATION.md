@@ -34,6 +34,21 @@ Dinit bootstrap, no Dinit watchdog, and no login gate.
 
 ## Userspace policy prototype
 
+`runtime.{c,h}` now combines the supported components into one owned,
+allocation-free supervisor lifecycle: consistent config snapshot and validation,
+manifest planning, explicit service capability grants, dependency-ordered
+startup, round-robin post-boot monitoring, and reverse-dependency shutdown.
+Shutdown requires a fully running fleet and no in-flight monitor stop; uncertain
+results fail closed. Host tests cover successful startup/restart/shutdown,
+dependency failure, lost stop replies, unsupported inputs and invalid grants.
+The test-only private ELF exercises both a degraded startup and a complete
+startup/shutdown lifecycle against the actual private ABI; new QEMU results
+are needed for this integration. The runtime is deliberately not installed as
+production Dinit: it still cannot handle built-in `proc:` tasks, MEX, mount
+execution, sessions, CLI, security policy, manager recovery or login gating.
+Config mount checks do not mount or authenticate devices. Its options are
+trusted caller-supplied policy and are not inferred from the manifest.
+
 `system/dinit/reconcile.c` contains an isolated, freestanding-compatible C
 prototype for a single managed service. It reconciles exact path/UID/capability
 metadata, tracks asynchronous start tokens, handles identity conflicts, and

@@ -1,0 +1,62 @@
+#ifndef DEIX_DINIT_RUNTIME_H
+#define DEIX_DINIT_RUNTIME_H
+#include "boot_supervisor.h"
+#include "config.h"
+#include "fleet.h"
+#include "init_config.h"
+#include "manifest_plan.h"
+#include "stop.h"
+
+/* Integrated, allocation-free private-ELF supervisor for the supported ELF
+ * subset. This is experimental: it is not the system bootstrap or a login
+ * gate, does not run proc:/MEX, and does not perform mounts. The object and
+ * callback contexts must not move or be accessed concurrently after prepare. */
+enum dinit_runtime_phase { DINIT_RUNTIME_EMPTY, DINIT_RUNTIME_BOOT,
+    DINIT_RUNTIME_ACTIVE, DINIT_RUNTIME_DEGRADED, DINIT_RUNTIME_SHUTTING_DOWN,
+    DINIT_RUNTIME_STOPPED, DINIT_RUNTIME_FAULT };
+enum dinit_runtime_result { DINIT_RUNTIME_ERROR=-1, DINIT_RUNTIME_IDLE=0,
+    DINIT_RUNTIME_PROGRESS=1, DINIT_RUNTIME_BOOTED=2, DINIT_RUNTIME_BOOT_FAILED=3,
+    DINIT_RUNTIME_SERVICE_CONFLICT=4, DINIT_RUNTIME_SERVICE_EXHAUSTED=5,
+    DINIT_RUNTIME_SERVICE_UNCERTAIN=6, DINIT_RUNTIME_WAIT_DEPENDENCY=7,
+    DINIT_RUNTIME_SHUTDOWN_COMPLETE=8 };
+struct dinit_runtime_options {
+    /* Explicitly authorized grant, never inferred from manifest text. */
+    uint64_t caps;
+    uint32_t max_failures;
+    int monitor_heartbeat;
+};
+struct dinit_runtime {
+    enum dinit_runtime_phase phase;
+    unsigned char config_bytes[8192], manifest_bytes[DINIT_MANIFEST_MAX_BYTES];
+    size_t config_len, manifest_len;
+    uint64_t config_generation;
+    struct dinit_init_config init;
+    struct dinit_manifest manifest;
+    struct dinit_boot_graph graph;
+    struct dinit_controller controllers[DINIT_MANIFEST_MAX_SERVICES];
+    struct dinit_monitor monitors[DINIT_MANIFEST_MAX_SERVICES];
+    struct dinit_fleet_entry entries[DINIT_MANIFEST_MAX_SERVICES];
+    struct dinit_boot_supervisor boot;
+    struct dinit_fleet fleet;
+    struct dinit_stop stopping;
+    uint64_t shutdown_remaining, last_now;
+    size_t shutdown_index;
+    int have_time;
+};
+/* Initialize a zero-initialized object. The snapshot is copied from config_io;
+ * manifest and options are copied/consumed during this call. Unsupported init
+ * service commands and forbidden mounts fail closed. Mount checks do not mount
+ * or attest devices. On error phase becomes FAULT and no services are started. */
+int dinit_runtime_prepare(struct dinit_runtime *, const struct dinit_config_io *,
+    const unsigned char *manifest, size_t manifest_len,
+    const struct dinit_runtime_options *, size_t options_count);
+/* One bounded nonblocking step. *service_index is SIZE_MAX for boot-wide or
+ * shutdown-complete events, otherwise identifies a fleet or shutdown entry.
+ * A service event is local, not an assertion about global health. */
+enum dinit_runtime_result dinit_runtime_step(struct dinit_runtime *, const struct dinit_kernel *,
+    const struct dinit_monitor_io *, uint64_t now, size_t *service_index);
+/* Only an ACTIVE, fully Running fleet without in-flight monitor requests can be
+ * shut down. Stops are issued in reverse dependency order. Other states need
+ * explicit recovery; this function never cancels an in-flight start. */
+int dinit_runtime_shutdown(struct dinit_runtime *);
+#endif

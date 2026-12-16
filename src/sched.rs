@@ -842,7 +842,8 @@ pub fn private_dinit_policy_selftest() -> bool {
     let _ = process::reap(pid);
     // On an error, clean up any test children so the smoke test does not
     // leak processes into the rest of the boot.
-    for name in ["policy-test-a", "policy-test-b", "policy-test-bad", "policy-test-blocked"] {
+    for name in ["policy-test-a", "policy-test-b", "policy-test-bad", "policy-test-blocked",
+        "policy-runtime-a", "policy-runtime-b"] {
         if let Some(child) = process::managed_pid(name) {
             let _ = process::kill(child, -1);
             let _ = process::reap(child);

@@ -7,6 +7,7 @@
 #include "../system/dinit/init_config.h"
 #include "../system/dinit/manifest_plan.h"
 #include "../system/dinit/mount_policy.h"
+#include "../system/dinit/runtime.h"
 
 /* Freestanding structure assignments can emit these functions at -Os. */
 void *memcpy(void *dst, const void *src, size_t n) {
@@ -28,45 +29,42 @@ __attribute__((noreturn)) static void finish(unsigned code) {
     call4(60, code, 0, 0, 0);
     for (;;) __asm__ volatile("ud2");
 }
-static unsigned char config[8192];
-static struct dinit_init_config parsed;
-static struct dinit_manifest manifest;
-static struct dinit_boot_graph graph;
+static struct dinit_runtime runtime;
+#define graph (runtime.graph)
+#define controllers (runtime.controllers)
 static const unsigned char manifest_text[] =
     "[service]\nname=policy-test-a\nspawn=elf:/system/tests/private_managed_probe.elf\n"
     "[service]\nname=policy-test-b\nspawn=elf:/system/tests/private_managed_probe.elf\ndeps=policy-test-a\nrestart=on-fail\n"
     "[service]\nname=policy-test-bad\nspawn=elf:/system/tests/absent-policy-test.elf\n"
     "[service]\nname=policy-test-blocked\nspawn=elf:/system/tests/private_managed_probe.elf\ndeps=policy-test-bad\n";
-static struct dinit_controller controllers[4];
+static const unsigned char healthy_manifest[] =
+    "[service]\nname=policy-runtime-a\nspawn=elf:/system/tests/private_managed_probe.elf\nrestart=always\n"
+    "[service]\nname=policy-runtime-b\nspawn=elf:/system/tests/private_managed_probe.elf\ndeps=policy-runtime-a\nrestart=on-fail\n";
 static const char *const names[] = {"policy-test-a", "policy-test-b", "policy-test-bad", "policy-test-blocked"};
 static const char path[] = "/system/tests/private_managed_probe.elf";
 static size_t length(const char *p) { size_t n=0; while (p[n]) ++n; return n; }
 __attribute__((noreturn)) void _start(void) {
     struct dinit_kernel k; struct dinit_config_io io;
     dinit_private_kernel(&k); dinit_private_config_io(&io);
-    size_t len=0; uint64_t gen=0;
-    if (dinit_config_read(&io,config,sizeof(config),&len,&gen) || !gen ||
-        dinit_parse_init(config,len,&parsed) || parsed.count != 2) finish(1);
-    if (dinit_mount_check(config,len,&parsed.commands[0])!=DINIT_MOUNT_ALLOWED ||
-        dinit_mount_check(config,len,&parsed.commands[1])!=DINIT_MOUNT_ALLOWED ||
-        dinit_private_heartbeat()) finish(2);
-    if (dinit_manifest_parse(manifest_text,sizeof(manifest_text)-1,&manifest) || manifest.count!=4 ||
-        dinit_manifest_plan(manifest_text,sizeof(manifest_text)-1,&manifest,&graph,controllers,4)) finish(3);
-    /* Explicit grant from the test harness, never inferred from the manifest. */
-    controllers[1].service.desired.caps=(1u<<10);
-    for (size_t i=0;i<4;++i) controllers[i].service.max_failures=1;
-    struct dinit_boot_supervisor boot={&graph,controllers,4};
-    enum dinit_boot_result result=DINIT_BOOT_IDLE;
-    for (unsigned i=0;i<1000000 && result!=DINIT_BOOT_FAILED;++i) {
+    /* Explicit grants come from the trusted test harness, not the manifest. */
+    const struct dinit_runtime_options options[4]={{.max_failures=1},
+        {.caps=(1u<<10),.max_failures=1},{.max_failures=1},{.max_failures=1}};
+    if (dinit_runtime_prepare(&runtime,&io,manifest_text,sizeof(manifest_text)-1,options,4) ||
+        !runtime.config_generation || runtime.init.count!=2 || runtime.manifest.count!=4) finish(1);
+    if (dinit_private_heartbeat()) finish(2);
+    enum dinit_runtime_result result=DINIT_RUNTIME_IDLE; size_t service_index=0;
+    for (unsigned i=0;i<1000000 && result!=DINIT_RUNTIME_BOOT_FAILED;++i) {
         int64_t now=dinit_private_time_ms(); if (now<0) finish(5);
-        result=dinit_boot_step(&boot,&k,(uint64_t)now);
-        if (result==DINIT_BOOT_ERROR || result==DINIT_BOOT_COMPLETE) finish(6);
+        result=dinit_runtime_step(&runtime,&k,0,(uint64_t)now,&service_index);
+        if (result==DINIT_RUNTIME_ERROR || result==DINIT_RUNTIME_BOOTED) finish(6);
         if ((i & 0xfff)==0 && dinit_private_heartbeat()) finish(7);
         __asm__ volatile("pause");
     }
-    if (result!=DINIT_BOOT_FAILED || graph.nodes[0].state!=DINIT_GRAPH_OK ||
+    if (result!=DINIT_RUNTIME_BOOT_FAILED || runtime.phase!=DINIT_RUNTIME_DEGRADED || graph.nodes[0].state!=DINIT_GRAPH_OK ||
         graph.nodes[1].state!=DINIT_GRAPH_OK || graph.nodes[2].state!=DINIT_GRAPH_FAILED ||
         graph.nodes[3].state!=DINIT_GRAPH_BLOCKED || !controllers[0].service.pid || !controllers[1].service.pid) finish(8);
+    int64_t observed_now=dinit_private_time_ms();
+    if (observed_now<0 || dinit_runtime_step(&runtime,&k,0,(uint64_t)observed_now,&service_index)!=DINIT_RUNTIME_IDLE || service_index!=0) finish(17);
     /* Reconstruct a controller and adopt the existing process, proving that
      * this path does not submit a duplicate start in this simple case. */
     struct dinit_controller recovered={0};
@@ -106,5 +104,30 @@ __attribute__((noreturn)) void _start(void) {
         __asm__ volatile("pause");
     }
     if (stopped!=DINIT_STOP_DONE || controllers[0].service.phase!=DINIT_EXITED) finish(14);
+    /* Exercise a complete supported runtime lifecycle against the private ABI:
+     * prepare, dependency-ordered boot, fleet observation, reverse shutdown. */
+    memset(&runtime,0,sizeof(runtime));
+    const struct dinit_runtime_options healthy_options[2]={{.max_failures=2},{.max_failures=2}};
+    if (dinit_runtime_prepare(&runtime,&io,healthy_manifest,sizeof(healthy_manifest)-1,healthy_options,2)) finish(18);
+    result=DINIT_RUNTIME_IDLE;
+    for (unsigned i=0;i<1000000 && result!=DINIT_RUNTIME_BOOTED;++i) {
+        int64_t now=dinit_private_time_ms(); if (now<0) finish(19);
+        result=dinit_runtime_step(&runtime,&k,&mio,(uint64_t)now,&service_index);
+        if (result==DINIT_RUNTIME_ERROR || result==DINIT_RUNTIME_BOOT_FAILED) finish(20);
+        if ((i & 0xfff)==0 && dinit_private_heartbeat()) finish(21);
+        __asm__ volatile("pause");
+    }
+    if (result!=DINIT_RUNTIME_BOOTED || runtime.phase!=DINIT_RUNTIME_ACTIVE ||
+        !controllers[0].service.pid || !controllers[1].service.pid || dinit_runtime_shutdown(&runtime)) finish(22);
+    result=DINIT_RUNTIME_IDLE;
+    for (unsigned i=0;i<1000000 && result!=DINIT_RUNTIME_SHUTDOWN_COMPLETE;++i) {
+        int64_t now=dinit_private_time_ms(); if (now<0) finish(23);
+        result=dinit_runtime_step(&runtime,&k,&mio,(uint64_t)now,&service_index);
+        if (result==DINIT_RUNTIME_ERROR || result==DINIT_RUNTIME_SERVICE_UNCERTAIN) finish(24);
+        if ((i & 0xfff)==0 && dinit_private_heartbeat()) finish(25);
+        __asm__ volatile("pause");
+    }
+    if (result!=DINIT_RUNTIME_SHUTDOWN_COMPLETE || runtime.phase!=DINIT_RUNTIME_STOPPED ||
+        controllers[0].service.phase!=DINIT_EXITED || controllers[1].service.phase!=DINIT_EXITED) finish(26);
     finish(0);
 }
