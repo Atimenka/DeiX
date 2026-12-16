@@ -17,6 +17,7 @@ static const struct dinit_runtime_options options[3]={{.max_failures=3},
 static unsigned by_name(const char *n,size_t len) { assert(len==1 && *n>='a' && *n<='c'); return (unsigned)(*n-'a'); }
 static unsigned by_pid(uint32_t pid) { assert(pid>=10 && pid<=12); return pid-10; }
 static int64_t generation(void *v) { (void)v; return 5; }
+static int64_t unavailable(void *v) { (void)v; return -2; }
 static int64_t read_config(void *v,void *out,size_t off,size_t len,uint64_t gen) {
     struct mock *m=v; assert(gen==5); if(off>=m->len) return 0;
     if(len>m->len-off) len=m->len-off;
@@ -76,8 +77,10 @@ static uint64_t boot(struct mock *m,struct dinit_kernel *k,struct dinit_monitor_
 int main(void) {
     struct mock m; struct dinit_kernel k; struct dinit_monitor_io mio; struct dinit_config_io cio; size_t idx;
     setup(&m,&k,&mio,&cio);
-    assert(!dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,3));
-    assert(r.phase==DINIT_RUNTIME_BOOT && r.config_generation==5 && r.manifest.count==3);
+    struct mock mm={.config=manifest,.len=sizeof(manifest)-1};
+    struct dinit_config_io manifest_io={&mm,generation,read_config};
+    assert(!dinit_runtime_prepare_snapshots(&r,&cio,&manifest_io,options,3));
+    assert(r.phase==DINIT_RUNTIME_BOOT && r.config_generation==5 && r.manifest_generation==5 && r.manifest.count==3);
     assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,3)==-16);
     assert(dinit_runtime_shutdown(&r)==-16);
     uint64_t now=boot(&m,&k,&mio); assert(r.phase==DINIT_RUNTIME_ACTIVE);
@@ -137,6 +140,8 @@ int main(void) {
     setup(&m,&k,&mio,&cio); assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,2)==-22);
     setup(&m,&k,&mio,&cio); static const unsigned char builtin[]="[service]\nname=a\nspawn=proc:kernel_task\n";
     assert(dinit_runtime_prepare(&r,&cio,builtin,sizeof(builtin)-1,options,1)==-95 && !m.starts[0]);
+    setup(&m,&k,&mio,&cio); manifest_io.generation=unavailable;
+    assert(dinit_runtime_prepare_snapshots(&r,&cio,&manifest_io,options,3)==-2 && r.phase==DINIT_RUNTIME_FAULT && !m.starts[0]);
     setup(&m,&k,&mio,&cio); static const unsigned char bad_mount[]="on boot\nmount erofs /dev/system /system rw\n";
     m.config=bad_mount; m.len=sizeof(bad_mount)-1;
     assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,3)==-22 && !m.starts[0]);

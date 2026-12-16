@@ -42,8 +42,12 @@ Shutdown requires a fully running fleet and no in-flight monitor stop; uncertain
 results fail closed. Host tests cover successful startup/restart/shutdown,
 dependency failure, lost stop replies, unsupported inputs and invalid grants.
 The test-only private ELF exercises both a degraded startup and a complete
-startup/shutdown lifecycle against the actual private ABI; new QEMU results
-are needed for this integration. The runtime is deliberately not installed as
+startup/shutdown lifecycle against the actual private ABI. A bounded, versioned
+fixed-path manifest snapshot and worker-driven refresh now let the test runtime
+read its service policy from the system image rather than embedding it. The
+manifest fixture is shipped only in test images. The init and manifest snapshots
+are individually consistent but not atomic as a pair; new QEMU results are
+needed for the snapshot integration. The runtime is deliberately not installed as
 production Dinit: it still cannot handle built-in `proc:` tasks, MEX, mount
 execution, sessions, CLI, security policy, manager recovery or login gating.
 Config mount checks do not mount or authenticate devices. Its options are

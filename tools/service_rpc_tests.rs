@@ -26,7 +26,7 @@ mod process {
     pub fn reap(_: u32) -> Result<Option<i32>, ()> { Err(()) }
     pub fn managed_process(_: &str) -> Option<ManagedProcess> { None }
 }
-mod boot_config { pub fn init() -> bool { false } }
+mod boot_config { pub fn init() -> bool { false } pub fn init_manifest() -> bool { false } }
 mod diag {
     pub mod record { pub const MESSAGE_LEN: usize = 96; }
     pub struct ErrorCode;

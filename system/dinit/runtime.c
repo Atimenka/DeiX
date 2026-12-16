@@ -41,6 +41,16 @@ int dinit_runtime_prepare(struct dinit_runtime *r, const struct dinit_config_io 
     r->shutdown_index=NO_INDEX; r->shutdown_remaining=0; r->have_time=0;
     r->phase=DINIT_RUNTIME_BOOT; return 0;
 }
+int dinit_runtime_prepare_snapshots(struct dinit_runtime *r,const struct dinit_config_io *init_io,
+    const struct dinit_config_io *manifest_io,const struct dinit_runtime_options *options,size_t n) {
+    if (!r || r->phase!=DINIT_RUNTIME_EMPTY) return BUSY;
+    size_t len=0; uint64_t generation=0;
+    int rc=dinit_config_read(manifest_io,r->manifest_bytes,sizeof(r->manifest_bytes),&len,&generation);
+    if (rc) return prepare_failed(r,rc);
+    rc=dinit_runtime_prepare(r,init_io,r->manifest_bytes,len,options,n);
+    if (!rc) r->manifest_generation=generation;
+    return rc;
+}
 int dinit_runtime_shutdown(struct dinit_runtime *r) {
     if (!r || r->phase!=DINIT_RUNTIME_ACTIVE || !r->fleet.count || r->fleet.count>DINIT_FLEET_MAX) return BUSY;
     for (size_t i=0;i<r->fleet.count;++i) {

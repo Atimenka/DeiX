@@ -1,4 +1,5 @@
-//! Bounded, explicitly refreshable snapshot of /system/etc/init.deix.
+//! Bounded, independently refreshable snapshots of init.deix and the fixed
+//! /system/etc/dinit/services.deix service manifest.
 //! The kernel supplies bytes, not parsing or supervisor policy, to authorized
 //! private processes. Dinit still uses the legacy in-kernel path today.
 use crate::spinlock::IrqSpinLock;
@@ -24,14 +25,18 @@ impl Snapshot {
     }
 }
 static SNAPSHOT: IrqSpinLock<Snapshot> = IrqSpinLock::new(Snapshot::new());
-/// Load at boot or on the service worker; never perform VFS I/O in a syscall.
-pub fn init() -> bool {
-    const PATH: &str = "/system/etc/init.deix";
-    let Ok(stat) = crate::vfs::stat(PATH) else { return false; };
+static MANIFEST: IrqSpinLock<Snapshot> = IrqSpinLock::new(Snapshot::new());
+fn load(path: &str, target: &IrqSpinLock<Snapshot>) -> bool {
+    let Ok(stat) = crate::vfs::stat(path) else { return false; };
     if stat.is_dir || stat.size > MAX_SIZE as u64 { return false; }
-    let Ok(bytes) = crate::vfs::read_file(PATH) else { return false; };
-    SNAPSHOT.lock().set(&bytes)
+    let Ok(bytes) = crate::vfs::read_file(path) else { return false; };
+    target.lock().set(&bytes)
 }
+/// Load at boot or on the service worker; never perform VFS I/O in a syscall.
+pub fn init() -> bool { load("/system/etc/init.deix", &SNAPSHOT) }
+/// The private supervisor manifest has its own bounded generation. Missing or
+/// invalid files do not discard a previously published snapshot.
+pub fn init_manifest() -> bool { load("/system/etc/dinit/services.deix", &MANIFEST) }
 /// -2 means unavailable, -22 invalid length, -14 invalid output buffer.
 pub fn read_to_user(address: u64, offset: u64, length: u64) -> i64 {
     let Ok(length) = usize::try_from(length) else { return -22; };
@@ -43,17 +48,25 @@ pub fn read_to_user(address: u64, offset: u64, length: u64) -> i64 {
     bytes.len() as i64
 }
 /// Nonzero generation, or -2 when no snapshot is present. Never wraps.
-pub fn generation() -> i64 {
-    let snapshot = SNAPSHOT.lock();
+fn generation_of(source: &IrqSpinLock<Snapshot>) -> i64 {
+    let snapshot = source.lock();
     if snapshot.valid { snapshot.generation as i64 } else { -2 }
 }
+pub fn generation() -> i64 { generation_of(&SNAPSHOT) }
+pub fn manifest_generation() -> i64 { generation_of(&MANIFEST) }
 /// Reject a stale generation before touching the output buffer; holding the
 /// lock through copy makes each returned chunk belong to the given generation.
 pub fn read_generation_to_user(address: u64, offset: u64, length: u64, generation: u64) -> i64 {
+    read_snapshot_to_user(&SNAPSHOT, address, offset, length, generation)
+}
+pub fn read_manifest_to_user(address: u64, offset: u64, length: u64, generation: u64) -> i64 {
+    read_snapshot_to_user(&MANIFEST, address, offset, length, generation)
+}
+fn read_snapshot_to_user(source: &IrqSpinLock<Snapshot>, address: u64, offset: u64, length: u64, generation: u64) -> i64 {
     let Ok(length) = usize::try_from(length) else { return -22; };
     if length > MAX_READ { return -22; }
     let Ok(offset) = usize::try_from(offset) else { return -22; };
-    let snapshot = SNAPSHOT.lock();
+    let snapshot = source.lock();
     if !snapshot.valid { return -2; }
     if generation != snapshot.generation { return -116; }
     let Some(bytes) = snapshot.chunk(offset, length) else { return -2; };
@@ -63,6 +76,23 @@ pub fn read_generation_to_user(address: u64, offset: u64, length: u64, generatio
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn separate_snapshots_reject_stale_reads_and_preserve_failed_refresh() {
+        let init = IrqSpinLock::new(Snapshot::new());
+        let manifest = IrqSpinLock::new(Snapshot::new());
+        assert_eq!(generation_of(&init), -2);
+        assert_eq!(generation_of(&manifest), -2);
+        assert!(init.lock().set(b"init"));
+        assert!(manifest.lock().set(b"manifest"));
+        assert!(manifest.lock().set(b"new"));
+        assert_eq!(generation_of(&init), 1);
+        assert_eq!(generation_of(&manifest), 2);
+        assert_eq!(read_snapshot_to_user(&manifest, 0, 0, 1, 1), -116);
+        assert_eq!(read_snapshot_to_user(&manifest, 0, 0, 1025, 2), -22);
+        assert!(!manifest.lock().set(&[0; MAX_SIZE + 1]));
+        assert_eq!(generation_of(&manifest), 2);
+        assert_eq!(manifest.lock().chunk(0, 3), Some(&b"new"[..]));
+    }
     #[test]
     fn snapshot_is_bounded_and_handles_offsets() {
         let mut s = Snapshot::new();

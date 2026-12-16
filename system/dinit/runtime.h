@@ -29,7 +29,7 @@ struct dinit_runtime {
     enum dinit_runtime_phase phase;
     unsigned char config_bytes[8192], manifest_bytes[DINIT_MANIFEST_MAX_BYTES];
     size_t config_len, manifest_len;
-    uint64_t config_generation;
+    uint64_t config_generation, manifest_generation;
     struct dinit_init_config init;
     struct dinit_manifest manifest;
     struct dinit_boot_graph graph;
@@ -50,6 +50,11 @@ struct dinit_runtime {
 int dinit_runtime_prepare(struct dinit_runtime *, const struct dinit_config_io *,
     const unsigned char *manifest, size_t manifest_len,
     const struct dinit_runtime_options *, size_t options_count);
+/* Read a bounded versioned manifest snapshot instead of caller-supplied bytes.
+ * The manifest and init snapshots have independent generations, not one atomic
+ * transaction. No live reload/application is performed by this function. */
+int dinit_runtime_prepare_snapshots(struct dinit_runtime *, const struct dinit_config_io *init_io,
+    const struct dinit_config_io *manifest_io, const struct dinit_runtime_options *, size_t options_count);
 /* One bounded nonblocking step. *service_index is SIZE_MAX for boot-wide or
  * shutdown-complete events, otherwise identifies a fleet or shutdown entry.
  * A service event is local, not an assertion about global health. */

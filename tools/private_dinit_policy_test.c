@@ -37,9 +37,6 @@ static const unsigned char manifest_text[] =
     "[service]\nname=policy-test-b\nspawn=elf:/system/tests/private_managed_probe.elf\ndeps=policy-test-a\nrestart=on-fail\n"
     "[service]\nname=policy-test-bad\nspawn=elf:/system/tests/absent-policy-test.elf\n"
     "[service]\nname=policy-test-blocked\nspawn=elf:/system/tests/private_managed_probe.elf\ndeps=policy-test-bad\n";
-static const unsigned char healthy_manifest[] =
-    "[service]\nname=policy-runtime-a\nspawn=elf:/system/tests/private_managed_probe.elf\nrestart=always\n"
-    "[service]\nname=policy-runtime-b\nspawn=elf:/system/tests/private_managed_probe.elf\ndeps=policy-runtime-a\nrestart=on-fail\n";
 static const char *const names[] = {"policy-test-a", "policy-test-b", "policy-test-bad", "policy-test-blocked"};
 static const char path[] = "/system/tests/private_managed_probe.elf";
 static size_t length(const char *p) { size_t n=0; while (p[n]) ++n; return n; }
@@ -107,8 +104,22 @@ __attribute__((noreturn)) void _start(void) {
     /* Exercise a complete supported runtime lifecycle against the private ABI:
      * prepare, dependency-ordered boot, fleet observation, reverse shutdown. */
     memset(&runtime,0,sizeof(runtime));
+    struct dinit_config_io manifest_io; dinit_private_manifest_io(&manifest_io);
+    long old_generation=call4(0x44580018,0,0,0,0);
+    if (old_generation<=0 || call4(0x44580019,0x100000,0,1,(unsigned long)old_generation)!=-14 ||
+        call4(0x44580019,0x100000,0,1,(unsigned long)old_generation+1)!=-116 ||
+        call4(0x44580019,0x100000,0,1025,(unsigned long)old_generation)!=-22) finish(27);
+    long reload=call4(0x4458001a,0,0,0,0); int32_t reload_status=-1; uint32_t reload_pid=99; int polled=-11;
+    if (reload<=0) finish(28);
+    for (unsigned i=0;i<500000 && polled==-11;++i) {
+        polled=k.poll(k.ctx,(uint64_t)reload,&reload_status,&reload_pid);
+        __asm__ volatile("pause");
+    }
+    if (polled || reload_status || reload_pid || call4(0x44580018,0,0,0,0)<=old_generation ||
+        call4(0x44580019,0x100000,0,1,(unsigned long)old_generation)!=-116) finish(29);
     const struct dinit_runtime_options healthy_options[2]={{.max_failures=2},{.max_failures=2}};
-    if (dinit_runtime_prepare(&runtime,&io,healthy_manifest,sizeof(healthy_manifest)-1,healthy_options,2)) finish(18);
+    if (dinit_runtime_prepare_snapshots(&runtime,&io,&manifest_io,healthy_options,2) ||
+        runtime.manifest_generation<=(uint64_t)old_generation) finish(18);
     result=DINIT_RUNTIME_IDLE;
     for (unsigned i=0;i<1000000 && result!=DINIT_RUNTIME_BOOTED;++i) {
         int64_t now=dinit_private_time_ms(); if (now<0) finish(19);

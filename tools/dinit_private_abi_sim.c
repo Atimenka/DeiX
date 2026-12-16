@@ -22,7 +22,9 @@ static struct request requests[16];
 static long next_token=1;
 static unsigned next_pid=40, starts, stops, delegated;
 static int simulate_zombie;
-static uint64_t clock_ms;
+static uint64_t clock_ms, manifest_generation=1;
+static unsigned char manifest[8192];
+static size_t manifest_len;
 static unsigned long current_nr;
 static const char config[]="on boot\nmount erofs /dev/block/by-name/system /system ro\nmount ext2 /dev/block/by-name/userdata /userdata rw\n";
 static void fail(const char *s) { perror(s); exit(1); }
@@ -117,6 +119,16 @@ static long syscall_result(pid_t pid, struct user_regs_struct *r) {
         memcpy(z.name,"policy-test-a",13); transfer(pid,b,&z,sizeof(z),1); return 0;
     }
     case 0x44580010: return (long)clock_ms;
+    case 0x44580018: return (long)manifest_generation;
+    case 0x44580019: {
+        if (d!=manifest_generation) return -116;
+        if (c>1024) return -22;
+        if (b>=manifest_len) return 0;
+        size_t n=(size_t)c; if (n>manifest_len-b) n=manifest_len-b;
+        if (n && a==0x100000) return -14;
+        transfer(pid,a,manifest+b,n,1); return (long)n;
+    }
+    case 0x4458001a: ++manifest_generation; return result(0,0);
     case 0x44580011: return 1;
     case 0x44580012: {
         if (d!=1) return -116;
@@ -171,6 +183,10 @@ int main(int argc,char **argv) {
         fprintf(stderr,"usage: %s private-policy-test.elf [--zombie]\n",argv[0]); return 2;
     }
     simulate_zombie=argc==3;
+    FILE *mf=fopen("tools/dinit_runtime_test.manifest","rb"); if (!mf) fail("open test manifest");
+    manifest_len=fread(manifest,1,sizeof(manifest),mf);
+    if (ferror(mf) || !manifest_len || (manifest_len==sizeof(manifest) && fgetc(mf)!=EOF)) fail("read test manifest");
+    fclose(mf);
     pid_t pid=fork(); if (pid<0) fail("fork");
     if (!pid) {
         if (ptrace(PTRACE_TRACEME,0,0,0)<0) fail("traceme");

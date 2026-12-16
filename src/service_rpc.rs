@@ -12,7 +12,7 @@ pub const MAX_PATH: usize = 256;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State { Pending, Working, Complete }
 #[derive(Clone, Copy)]
-enum Action { Start, Stop, ReloadConfig, WriteLog }
+enum Action { Start, Stop, ReloadConfig, ReloadManifest, WriteLog }
 #[derive(Clone, Copy)]
 struct Request {
     token: u64, caller: u32, state: State, action: Action,
@@ -94,10 +94,13 @@ pub fn submit_stop(caller: u32, name: &[u8], target: u32) -> Result<u64, i32> {
     request(caller, Action::Stop, name, &[], target, 0)
 }
 /// Reload reads the actual disk file on the worker, not in syscall context.
-pub fn submit_config_reload(caller: u32) -> Result<u64, i32> {
+pub fn submit_config_reload(caller: u32) -> Result<u64, i32> { submit_snapshot_reload(caller, Action::ReloadConfig) }
+/// Refresh the fixed service-manifest path; no caller-supplied VFS path.
+pub fn submit_manifest_reload(caller: u32) -> Result<u64, i32> { submit_snapshot_reload(caller, Action::ReloadManifest) }
+fn submit_snapshot_reload(caller: u32, action: Action) -> Result<u64, i32> {
     if !WORKER_ACTIVE.load(Ordering::Acquire) { return Err(-5); }
     if !crate::process::pid_has_capability(caller, crate::process::cap::MANAGE_SERVICES | crate::process::cap::READ_BOOT_CONFIG) { return Err(-1); }
-    QUEUE.lock().submit(Request { token: 0, caller, state: State::Pending, action: Action::ReloadConfig,
+    QUEUE.lock().submit(Request { token: 0, caller, state: State::Pending, action,
         name: [0; MAX_NAME], name_len: 0, path: [0; MAX_PATH], path_len: 0,
         target: 0, grant: 0, result: 0, result_pid: 0 })
 }
@@ -148,9 +151,12 @@ fn execute(req: Request) -> (i32, u32) {
                 crate::diag::Action::None, text, req.caller, 0, 0, 0);
             match event { Some(id) => (0, id), None => (-5, 0) }
         }
-        Action::ReloadConfig => {
+        Action::ReloadConfig | Action::ReloadManifest => {
             if !process::pid_has_capability(req.caller, process::cap::READ_BOOT_CONFIG) { return (-1, 0); }
-            if crate::boot_config::init() { (0, 0) } else { (-5, 0) }
+            let ok = if matches!(req.action, Action::ReloadManifest) {
+                crate::boot_config::init_manifest()
+            } else { crate::boot_config::init() };
+            if ok { (0, 0) } else { (-5, 0) }
         }
         Action::Start => {
             let Ok(path) = core::str::from_utf8(&req.path[..req.path_len]) else { return (-22, 0); };

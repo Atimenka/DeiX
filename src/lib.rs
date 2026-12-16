@@ -314,6 +314,9 @@ pub extern "C" fn kernel_main() -> ! {
     if !boot_config::init() {
         crate::serial_println!("[boot-config] /system/etc/init.deix unavailable or too large");
     }
+    // Optional until the private Dinit migration is complete. A missing
+    // manifest remains unavailable rather than silently fabricating policy.
+    let _ = boot_config::init_manifest();
 
     // GDT/TSS ставим ПЕРВЫМИ: планировщик кладёт в начальный кадр задачи
     // SS=0x10 (kernel data), а в GDT загрузчика есть только null и

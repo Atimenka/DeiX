@@ -80,11 +80,18 @@ static int64_t generation(void *ctx) { (void)ctx; return call4(0x44580011, 0, 0,
 static int64_t config_read(void *ctx, void *out, size_t offset, size_t len, uint64_t gen) {
     (void)ctx; return call4(0x44580012, (unsigned long)out, offset, len, gen);
 }
+static int64_t manifest_generation(void *ctx) { (void)ctx; return call4(0x44580018, 0, 0, 0, 0); }
+static int64_t manifest_read(void *ctx, void *out, size_t offset, size_t len, uint64_t gen) {
+    (void)ctx; return call4(0x44580019, (unsigned long)out, offset, len, gen);
+}
 void dinit_private_kernel(struct dinit_kernel *out) {
     *out = (struct dinit_kernel){ 0, snapshot, status, reap, start, poll, zombie };
 }
 void dinit_private_config_io(struct dinit_config_io *out) {
     *out = (struct dinit_config_io){ 0, generation, config_read };
+}
+void dinit_private_manifest_io(struct dinit_config_io *out) {
+    *out = (struct dinit_config_io){ 0, manifest_generation, manifest_read };
 }
 void dinit_private_monitor_io(struct dinit_monitor_io *out) {
     *out = (struct dinit_monitor_io){ 0, observe, stop };

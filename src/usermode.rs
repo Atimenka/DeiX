@@ -471,6 +471,11 @@ extern "C" fn syscall_handler(nr: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u
                 if !crate::sched::current_copy_from_user(a1, &mut text[..len]) { return (-14i64) as u64; }
                 return crate::service_rpc::submit_log(pid, &text[..len]).map_or_else(|e| e as i64 as u64, |token| token);
             }
+            0x4458_001a => { // async reload fixed Dinit service manifest
+                if !crate::process::current_has_capability(crate::process::cap::MANAGE_SERVICES | crate::process::cap::READ_BOOT_CONFIG) { return (-1i64) as u64; }
+                let Some(pid) = crate::process::current_pid() else { return (-1i64) as u64; };
+                return crate::service_rpc::submit_manifest_reload(pid).map_or_else(|e| e as i64 as u64, |token| token);
+            }
             0x4458_000d => { // async reload boot config from disk
                 if !crate::process::current_has_capability(crate::process::cap::MANAGE_SERVICES | crate::process::cap::READ_BOOT_CONFIG) { return (-1i64) as u64; }
                 let Some(pid) = crate::process::current_pid() else { return (-1i64) as u64; };
@@ -594,6 +599,14 @@ extern "C" fn syscall_handler(nr: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u
                 if !crate::process::current_has_capability(crate::process::cap::READ_SESSION) { return (-1i64) as u64; }
                 let snapshot = match crate::session_snapshot::snapshot() { Ok(v) => v, Err(e) => return e as i64 as u64 };
                 return if crate::sched::current_copy_to_user(a1, &snapshot) { 0 } else { (-14i64) as u64 };
+            }
+            0x4458_0018 => { // Dinit service manifest generation
+                if !crate::process::current_has_capability(crate::process::cap::READ_BOOT_CONFIG) { return (-1i64) as u64; }
+                return crate::boot_config::manifest_generation() as u64;
+            }
+            0x4458_0019 => { // read manifest with expected generation
+                if !crate::process::current_has_capability(crate::process::cap::READ_BOOT_CONFIG) { return (-1i64) as u64; }
+                return crate::boot_config::read_manifest_to_user(a1, a2, a3, a4) as u64;
             }
             0x4458_0011 => { // boot config generation
                 if !crate::process::current_has_capability(crate::process::cap::READ_BOOT_CONFIG) { return (-1i64) as u64; }

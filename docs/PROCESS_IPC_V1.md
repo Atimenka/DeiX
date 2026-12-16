@@ -188,6 +188,24 @@ including an identical file, never wrap, and a failed refresh preserves the
 last good snapshot and generation. The older read call does not offer this
 consistency guarantee.
 
+### Dinit service-manifest snapshot
+
+`0x44580018` returns the positive generation of the bounded snapshot of the
+fixed `/system/etc/dinit/services.deix` file, or -2 if none is available.
+`0x44580019` reads `(out_ptr, offset, length, expected_generation)`: it has the
+same 1024-byte chunk limit, validated-copy behavior, and -116 stale-generation
+semantics as `0x44580012`. Both require `READ_BOOT_CONFIG`. The manifest and
+init configuration have independent generations; reading both is not an atomic
+transaction. The kernel transports bytes only, without parsing or applying them.
+
+`0x4458001a` submits a refresh from that fixed path, requiring both
+`MANAGE_SERVICES` and `READ_BOOT_CONFIG`. Poll its token using `0x4458000a`;
+status 0 means a new snapshot was published and -5 means read/size validation
+failed, preserving the last good one. No arbitrary path is accepted. The
+experimental private ELF reads and applies the snapshot to its own runtime;
+the existing kernel Dinit is not switched to it. The test manifest is installed
+only in test images; ordinary images have no manifest unless separately provided.
+
 ### Authenticated local session snapshot
 
 `0x44580013` takes an output pointer and requires the non-delegable
