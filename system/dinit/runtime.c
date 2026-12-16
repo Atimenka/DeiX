@@ -6,6 +6,11 @@ enum { INVALID=-22, UNSUPPORTED=-95, BUSY=-16 };
 #define DELEGABLE ((UINT64_C(1)<<7)|(UINT64_C(1)<<8)|(UINT64_C(1)<<9)|HEARTBEAT|(UINT64_C(1)<<12))
 #define NO_INDEX ((size_t)-1)
 static int prepare_failed(struct dinit_runtime *r,int error) { r->phase=DINIT_RUNTIME_FAULT; return error; }
+static int equal_bytes(const char *a,size_t alen,const char *b,size_t blen) {
+    if (!a || !b || !alen || alen!=blen) return 0;
+    for (size_t i=0;i<alen;++i) if (a[i]!=b[i]) return 0;
+    return 1;
+}
 int dinit_runtime_prepare(struct dinit_runtime *r, const struct dinit_config_io *io,
     const unsigned char *text,size_t len,const struct dinit_runtime_options *options,size_t n) {
     if (!r || r->phase!=DINIT_RUNTIME_EMPTY) return BUSY;
@@ -27,7 +32,10 @@ int dinit_runtime_prepare(struct dinit_runtime *r, const struct dinit_config_io 
     rc=dinit_manifest_plan(r->manifest_bytes,len,&r->manifest,&r->graph,r->controllers,DINIT_MANIFEST_MAX_SERVICES);
     if (rc) return prepare_failed(r,rc);
     for (size_t i=0;i<n;++i) {
-        if ((options[i].caps & ~DELEGABLE) || options[i].monitor_heartbeat<0 || options[i].monitor_heartbeat>1 ||
+        const struct dinit_controller *c=&r->controllers[i];
+        if (!equal_bytes(options[i].name,options[i].name_len,c->name,c->name_len) ||
+            !equal_bytes(options[i].image_path,options[i].image_path_len,c->service.desired.path,c->service.desired.path_len) ||
+            (options[i].caps & ~DELEGABLE) || options[i].monitor_heartbeat<0 || options[i].monitor_heartbeat>1 ||
             (options[i].monitor_heartbeat && (!(options[i].caps & HEARTBEAT) || !r->manifest.services[i].deadline_ms)))
             return prepare_failed(r,INVALID);
         r->controllers[i].service.desired.caps=options[i].caps;

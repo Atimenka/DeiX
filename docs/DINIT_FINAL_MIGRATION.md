@@ -51,7 +51,9 @@ needed for the snapshot integration. The runtime is deliberately not installed a
 production Dinit: it still cannot handle built-in `proc:` tasks, MEX, mount
 execution, sessions, CLI, security policy, manager recovery or login gating.
 Config mount checks do not mount or authenticate devices. Its options are
-trusted caller-supplied policy and are not inferred from the manifest.
+trusted caller-supplied policy and are not inferred from the manifest. Each
+option is bound to an exact service name and image path; reordered or changed
+manifest entries fail closed rather than transferring a capability grant.
 
 `system/dinit/reconcile.c` contains an isolated, freestanding-compatible C
 prototype for a single managed service. It reconciles exact path/UID/capability

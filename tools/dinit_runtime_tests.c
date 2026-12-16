@@ -12,8 +12,10 @@ static const unsigned char good_config[]="on boot\nmount erofs /dev/system /syst
 struct mock { const unsigned char *config; size_t len; int state[3],alive[3],fail_start[3],poll_error;
     uint64_t caps[3]; unsigned starts[3],stops,reaps; char stop_order[4]; };
 static struct dinit_runtime r;
-static const struct dinit_runtime_options options[3]={{.max_failures=3},
-    {.caps=UINT64_C(1)<<10,.max_failures=3,.monitor_heartbeat=1},{.max_failures=3}};
+static const struct dinit_runtime_options options[3]={
+    {.name="a",.name_len=1,.image_path=PATH,.image_path_len=sizeof(PATH)-1,.max_failures=3},
+    {.name="b",.name_len=1,.image_path=PATH,.image_path_len=sizeof(PATH)-1,.caps=UINT64_C(1)<<10,.max_failures=3,.monitor_heartbeat=1},
+    {.name="c",.name_len=1,.image_path=PATH,.image_path_len=sizeof(PATH)-1,.max_failures=3}};
 static unsigned by_name(const char *n,size_t len) { assert(len==1 && *n>='a' && *n<='c'); return (unsigned)(*n-'a'); }
 static unsigned by_pid(uint32_t pid) { assert(pid>=10 && pid<=12); return pid-10; }
 static int64_t generation(void *v) { (void)v; return 5; }
@@ -137,6 +139,11 @@ int main(void) {
     badopts[1].caps=0; assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,badopts,3)==-22);
     setup(&m,&k,&mio,&cio); memcpy(badopts,options,sizeof(badopts)); badopts[1].caps|=UINT64_C(1)<<63;
     assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,badopts,3)==-22);
+    setup(&m,&k,&mio,&cio); memcpy(badopts,options,sizeof(badopts)); badopts[1].name="a";
+    assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,badopts,3)==-22 && !m.starts[0]);
+    setup(&m,&k,&mio,&cio); memcpy(badopts,options,sizeof(badopts)); badopts[1].image_path="/system/services/other.elf";
+    badopts[1].image_path_len=sizeof("/system/services/other.elf")-1;
+    assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,badopts,3)==-22 && !m.starts[0]);
     setup(&m,&k,&mio,&cio); assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,2)==-22);
     setup(&m,&k,&mio,&cio); static const unsigned char builtin[]="[service]\nname=a\nspawn=proc:kernel_task\n";
     assert(dinit_runtime_prepare(&r,&cio,builtin,sizeof(builtin)-1,options,1)==-95 && !m.starts[0]);

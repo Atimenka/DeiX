@@ -20,6 +20,10 @@ enum dinit_runtime_result { DINIT_RUNTIME_ERROR=-1, DINIT_RUNTIME_IDLE=0,
     DINIT_RUNTIME_SERVICE_UNCERTAIN=6, DINIT_RUNTIME_WAIT_DEPENDENCY=7,
     DINIT_RUNTIME_SHUTDOWN_COMPLETE=8 };
 struct dinit_runtime_options {
+    /* Trusted policy is bound to both exact name and exact image path, not
+     * merely manifest order. These byte strings need not be NUL-terminated. */
+    const char *name, *image_path;
+    size_t name_len, image_path_len;
     /* Explicitly authorized grant, never inferred from manifest text. */
     uint64_t caps;
     uint32_t max_failures;
@@ -55,8 +59,8 @@ int dinit_runtime_prepare(struct dinit_runtime *, const struct dinit_config_io *
  * transaction. No live reload/application is performed by this function. */
 int dinit_runtime_prepare_snapshots(struct dinit_runtime *, const struct dinit_config_io *init_io,
     const struct dinit_config_io *manifest_io, const struct dinit_runtime_options *, size_t options_count);
-/* One bounded nonblocking step. *service_index is SIZE_MAX for boot-wide or
- * shutdown-complete events, otherwise identifies a fleet or shutdown entry.
+/* One bounded nonblocking step. *service_index is SIZE_MAX for boot-wide
+ * events; fleet and shutdown events identify the entry when one was observed.
  * A service event is local, not an assertion about global health. */
 enum dinit_runtime_result dinit_runtime_step(struct dinit_runtime *, const struct dinit_kernel *,
     const struct dinit_monitor_io *, uint64_t now, size_t *service_index);
