@@ -1,0 +1,19 @@
+.migration-notice {
+  position: relative;
+  z-index: 1001;
+  padding: 12px 20px;
+  background: #ffe39a;
+  color: #302200;
+  text-align: center;
+  font: 600 14px/1.5 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.migration-notice a {
+  color: #523200;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.migration-notice a:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 3px;
+}

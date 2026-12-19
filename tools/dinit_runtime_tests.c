@@ -1,0 +1,156 @@
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "../system/dinit/runtime.h"
+#define PATH "/system/services/test.elf"
+static const unsigned char manifest[]=
+    "[service]\nname=a\nspawn=elf:" PATH "\nrestart=always\n"
+    "[service]\nname=b\nspawn=elf:" PATH "\ndeps=a\nrestart=on-fail\ndeadline_ms=100\n"
+    "[service]\nname=c\nspawn=elf:" PATH "\ndeps=b\nrestart=always\n";
+static const unsigned char good_config[]="on boot\nmount erofs /dev/system /system ro\nmount ext2 /dev/data /userdata rw\n";
+struct mock { const unsigned char *config; size_t len; int state[3],alive[3],fail_start[3],poll_error;
+    uint64_t caps[3]; unsigned starts[3],stops,reaps; char stop_order[4]; };
+static struct dinit_runtime r;
+static const struct dinit_runtime_options options[3]={
+    {.name="a",.name_len=1,.image_path=PATH,.image_path_len=sizeof(PATH)-1,.max_failures=3},
+    {.name="b",.name_len=1,.image_path=PATH,.image_path_len=sizeof(PATH)-1,.caps=UINT64_C(1)<<10,.max_failures=3,.monitor_heartbeat=1},
+    {.name="c",.name_len=1,.image_path=PATH,.image_path_len=sizeof(PATH)-1,.max_failures=3}};
+static unsigned by_name(const char *n,size_t len) { assert(len==1 && *n>='a' && *n<='c'); return (unsigned)(*n-'a'); }
+static unsigned by_pid(uint32_t pid) { assert(pid>=10 && pid<=12); return pid-10; }
+static int64_t generation(void *v) { (void)v; return 5; }
+static int64_t unavailable(void *v) { (void)v; return -2; }
+static int64_t read_config(void *v,void *out,size_t off,size_t len,uint64_t gen) {
+    struct mock *m=v; assert(gen==5); if(off>=m->len) return 0;
+    if(len>m->len-off) len=m->len-off;
+    memcpy(out,m->config+off,len); return (int64_t)len;
+}
+static int snapshot(void *v,const char *n,size_t len,struct dinit_snapshot *s,char *p,size_t cap) {
+    struct mock *m=v; unsigned i=by_name(n,len); if (!m->alive[i] || m->state[i]==3) return -2;
+    assert(cap>=sizeof(PATH)); memcpy(p,PATH,sizeof(PATH));
+    *s=(struct dinit_snapshot){{p,sizeof(PATH)-1,0,m->caps[i]},10+i,(uint32_t)m->state[i]}; return 0;
+}
+static int status(void *v,uint32_t pid,uint32_t *state,int32_t *code,uint32_t *has) {
+    struct mock *m=v; unsigned i=by_pid(pid); if(!m->alive[i]) return -2;
+    *state=(uint32_t)m->state[i]; *code=1; *has=m->state[i]==3; return 0;
+}
+static int reap(void *v,const char *n,size_t len,uint32_t pid,int32_t *code) {
+    struct mock *m=v; unsigned i=by_name(n,len); assert(pid==10+i && m->state[i]==3);
+    m->alive[i]=0; m->reaps++; *code=1; return 0;
+}
+static long start(void *v,const char *n,size_t len,const char *path,size_t plen,uint64_t caps) {
+    struct mock *m=v; unsigned i=by_name(n,len); assert(plen==sizeof(PATH)-1 && !memcmp(path,PATH,plen));
+    assert(!m->alive[i]); m->starts[i]++;
+    if (!m->fail_start[i]) { m->alive[i]=1; m->state[i]=2; m->caps[i]=caps; }
+    return 100+i;
+}
+static int poll(void *v,uint64_t token,int32_t *result,uint32_t *pid) {
+    struct mock *m=v; if(m->poll_error) return m->poll_error;
+    assert((token>=100 && token<103) || (token>=200 && token<203));
+    unsigned i=(unsigned)(token%100);
+    *result=(token<200 && m->fail_start[i]) ? -5 : 0;
+    *pid=*result ? 0 : 10+i; return 0;
+}
+static int zombie(void *v,const char *n,size_t len,uint32_t *pid,int32_t *code) {
+    struct mock *m=v; unsigned i=by_name(n,len); if(!m->alive[i] || m->state[i]!=3) return -2;
+    *pid=10+i; *code=1; return 0;
+}
+static int observe(void *v,uint32_t pid,uint64_t timeout,uint32_t *health) {
+    (void)v; assert(pid==11 && timeout==100); *health=2; return 0;
+}
+static long stop(void *v,const char *n,size_t len,uint32_t pid) {
+    struct mock *m=v; unsigned i=by_name(n,len); assert(pid==10+i && m->alive[i]);
+    m->stop_order[m->stops++]=*n; m->alive[i]=0; return 200+i;
+}
+static void setup(struct mock *m,struct dinit_kernel *k,struct dinit_monitor_io *mio,struct dinit_config_io *cio) {
+    memset(&r,0,sizeof(r)); *m=(struct mock){.config=good_config,.len=sizeof(good_config)-1};
+    *k=(struct dinit_kernel){m,snapshot,status,reap,start,poll,zombie};
+    *mio=(struct dinit_monitor_io){m,observe,stop}; *cio=(struct dinit_config_io){m,generation,read_config};
+}
+static uint64_t boot(struct mock *m,struct dinit_kernel *k,struct dinit_monitor_io *mio) {
+    (void)m; size_t idx; uint64_t now=0;
+    for (;now<200;now++) {
+        enum dinit_runtime_result result=dinit_runtime_step(&r,k,mio,now,&idx);
+        assert(result!=DINIT_RUNTIME_ERROR && result!=DINIT_RUNTIME_BOOT_FAILED);
+        if(result==DINIT_RUNTIME_BOOTED) return now;
+    }
+    assert(0); return 0;
+}
+int main(void) {
+    struct mock m; struct dinit_kernel k; struct dinit_monitor_io mio; struct dinit_config_io cio; size_t idx;
+    setup(&m,&k,&mio,&cio);
+    struct mock mm={.config=manifest,.len=sizeof(manifest)-1};
+    struct dinit_config_io manifest_io={&mm,generation,read_config};
+    assert(!dinit_runtime_prepare_snapshots(&r,&cio,&manifest_io,options,3));
+    assert(r.phase==DINIT_RUNTIME_BOOT && r.config_generation==5 && r.manifest_generation==5 && r.manifest.count==3);
+    assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,3)==-16);
+    assert(dinit_runtime_shutdown(&r)==-16);
+    uint64_t now=boot(&m,&k,&mio); assert(r.phase==DINIT_RUNTIME_ACTIVE);
+    assert(m.starts[0]==1 && m.starts[1]==1 && m.starts[2]==1);
+    assert(dinit_runtime_step(&r,&k,&mio,now-1,&idx)==DINIT_RUNTIME_ERROR);
+    /* Crash c, observe its exit, back off, then restart without duplicating a/b. */
+    m.state[2]=3;
+    for (unsigned i=0;i<6 && !m.reaps;i++) assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)!=DINIT_RUNTIME_ERROR);
+    assert(m.reaps==1 && r.controllers[2].service.phase==DINIT_BACKOFF);
+    now+=1001;
+    for (unsigned i=0;i<10 && m.starts[2]<2;i++) assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)!=DINIT_RUNTIME_ERROR);
+    for (unsigned i=0;i<10 && r.controllers[2].service.phase!=DINIT_RUNNING;i++) assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)!=DINIT_RUNTIME_ERROR);
+    assert(m.starts[0]==1 && m.starts[1]==1 && m.starts[2]==2 && r.controllers[2].service.phase==DINIT_RUNNING);
+    assert(!dinit_runtime_shutdown(&r));
+    enum dinit_runtime_result event=DINIT_RUNTIME_IDLE;
+    for (unsigned i=0;i<20 && event!=DINIT_RUNTIME_SHUTDOWN_COMPLETE;i++) {
+        event=dinit_runtime_step(&r,&k,&mio,++now,&idx);
+        assert(event!=DINIT_RUNTIME_ERROR && event!=DINIT_RUNTIME_SERVICE_UNCERTAIN);
+    }
+    assert(event==DINIT_RUNTIME_SHUTDOWN_COMPLETE && r.phase==DINIT_RUNTIME_STOPPED);
+    assert(m.stops==3 && !memcmp(m.stop_order,"cba",3));
+    assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)==DINIT_RUNTIME_ERROR);
+    /* A lost stop result freezes shutdown: no dependent or prerequisite gets
+     * another stop until external recovery resolves the in-flight request. */
+    setup(&m,&k,&mio,&cio); assert(!dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,3));
+    now=boot(&m,&k,&mio); assert(!dinit_runtime_shutdown(&r));
+    assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)==DINIT_RUNTIME_PROGRESS && idx==2 && m.stops==1);
+    m.poll_error=-2;
+    assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)==DINIT_RUNTIME_SERVICE_UNCERTAIN && idx==2);
+    m.poll_error=0;
+    assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)==DINIT_RUNTIME_SERVICE_UNCERTAIN && m.stops==1);
+    /* Failed critical startup propagates through the graph; degraded monitoring
+     * does not turn the blocked services into phantom successes. */
+    setup(&m,&k,&mio,&cio); struct dinit_runtime_options limited[3]; memcpy(limited,options,sizeof(limited));
+    limited[0].max_failures=1; m.fail_start[0]=1;
+    assert(!dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,limited,3));
+    event=DINIT_RUNTIME_IDLE; now=0;
+    for (unsigned i=0;i<50 && event!=DINIT_RUNTIME_BOOT_FAILED;i++) {
+        event=dinit_runtime_step(&r,&k,&mio,now++,&idx); assert(event!=DINIT_RUNTIME_ERROR);
+    }
+    assert(event==DINIT_RUNTIME_BOOT_FAILED && r.phase==DINIT_RUNTIME_DEGRADED);
+    assert(r.graph.nodes[0].state==DINIT_GRAPH_FAILED && r.graph.nodes[1].state==DINIT_GRAPH_BLOCKED &&
+           r.graph.nodes[2].state==DINIT_GRAPH_BLOCKED && !m.starts[1] && !m.starts[2]);
+    assert(dinit_runtime_shutdown(&r)==-16);
+    assert(dinit_runtime_step(&r,&k,&mio,now++,&idx)==DINIT_RUNTIME_SERVICE_EXHAUSTED && idx==0);
+    assert(dinit_runtime_step(&r,&k,&mio,now++,&idx)==DINIT_RUNTIME_WAIT_DEPENDENCY && idx==1);
+    /* Invalid config, path, grants and capability/heartbeat combinations must
+     * fail before any kernel service operation. */
+    setup(&m,&k,&mio,&cio); static const unsigned char bad[]="on boot\nservice x /bad 3\n";
+    m.config=bad; m.len=sizeof(bad)-1;
+    assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,3)==-95 && r.phase==DINIT_RUNTIME_FAULT);
+    assert(!m.starts[0] && !m.stops);
+    setup(&m,&k,&mio,&cio); struct dinit_runtime_options badopts[3]; memcpy(badopts,options,sizeof(badopts));
+    badopts[1].caps=0; assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,badopts,3)==-22);
+    setup(&m,&k,&mio,&cio); memcpy(badopts,options,sizeof(badopts)); badopts[1].caps|=UINT64_C(1)<<63;
+    assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,badopts,3)==-22);
+    setup(&m,&k,&mio,&cio); memcpy(badopts,options,sizeof(badopts)); badopts[1].name="a";
+    assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,badopts,3)==-22 && !m.starts[0]);
+    setup(&m,&k,&mio,&cio); memcpy(badopts,options,sizeof(badopts)); badopts[1].image_path="/system/services/other.elf";
+    badopts[1].image_path_len=sizeof("/system/services/other.elf")-1;
+    assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,badopts,3)==-22 && !m.starts[0]);
+    setup(&m,&k,&mio,&cio); assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,2)==-22);
+    setup(&m,&k,&mio,&cio); static const unsigned char builtin[]="[service]\nname=a\nspawn=proc:kernel_task\n";
+    assert(dinit_runtime_prepare(&r,&cio,builtin,sizeof(builtin)-1,options,1)==-95 && !m.starts[0]);
+    setup(&m,&k,&mio,&cio); manifest_io.generation=unavailable;
+    assert(dinit_runtime_prepare_snapshots(&r,&cio,&manifest_io,options,3)==-2 && r.phase==DINIT_RUNTIME_FAULT && !m.starts[0]);
+    setup(&m,&k,&mio,&cio); static const unsigned char bad_mount[]="on boot\nmount erofs /dev/system /system rw\n";
+    m.config=bad_mount; m.len=sizeof(bad_mount)-1;
+    assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,3)==-22 && !m.starts[0]);
+    puts("dinit integrated runtime: OK");
+}

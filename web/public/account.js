@@ -26,6 +26,14 @@ function renderProfile() {
   );
   renderMail();
   renderMfa();
+  // Смена пароля требует код 2FA, когда двухфакторная аутентификация включена.
+  const pwCodeLabel = document.getElementById('pw-code-label');
+  if (pwCodeLabel) {
+    pwCodeLabel.hidden = !me.mfa;
+    pwCodeLabel.title = me.mfa ? tr('Смена пароля требует код из приложения 2FA') : '';
+  }
+  const pwCodeText = document.getElementById('pw-code-text');
+  if (pwCodeText) pwCodeText.textContent = tr('Код 2FA для смены пароля');
 }
 
 function renderMail() {
@@ -217,7 +225,9 @@ document.getElementById('password-form').addEventListener('submit', async (event
   }
   try {
     const current = document.getElementById('pw-current').value;
-    await authApi({ action: 'change_password', current, next });
+    const payload = { action: 'change_password', current, next };
+    if (me && me.mfa) payload.code = document.getElementById('pw-code').value;
+    await authApi(payload);
     event.target.reset();
     const kept = !Vault || !Vault.exists(me.id) || (await Vault.rekey(me.id, current, next));
     showResult(
@@ -503,3 +513,16 @@ document.getElementById('mfa-confirm').addEventListener('submit', async (event) 
     showResult(mfaResult, 'err', err.message);
   }
 });
+
+// Синхронизируем статичные заголовки панелей синхронизации и буфера
+// обмена через i18n, чтобы RU/EN всегда получали переводы из одной таблицы.
+(function localizeSyncPanel() {
+  const setText = (id, key) => {
+    const node = document.getElementById(id);
+    if (node) node.textContent = tr(key);
+  };
+  setText('sync-title', 'Синхронизация настроек');
+  setText('sync-hint', 'Настройки рабочего стола синхронизируются между устройствами. В DeiX выполните «cloud sync» для отправки текущих настроек и «cloud pull» для загрузки сохранённых.');
+  setText('clip-hint', 'Текст между устройствами. В DeiX: «cloud clip set «текст»» для отправки, «cloud clip get» для получения.');
+  setText('clip-save', 'Сохранить');
+})();

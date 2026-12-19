@@ -12,6 +12,8 @@ const {
   USERNAME_RE,
   auth,
   captchaEnabled,
+  checkPasswordStrength,
+  clearHits,
   clearSession,
   cookie,
   cookieValue,
@@ -34,6 +36,7 @@ const {
 const REGISTER_MAX = 5;
 const REGISTER_WINDOW_MS = 60 * 60 * 1000;
 const LOGIN_MAX_FAILS = 8;
+const LOGIN_ACCT_MAX = 10;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
 const ME_CACHE_TTL_MS = 20 * 1000;
@@ -88,6 +91,68 @@ async function signIn(email, password) {
   return r.data;
 }
 
+// Keep only bounded categories and HTTP status, never provider text or secrets.
+function mailFailureDiagnostic(error) {
+  const message = String(error && error.message || '');
+  const match = /^mail provider answered (\d{3})\b/.exec(message);
+  const status = match && Number(match[1]) >= 400 && Number(match[1]) <= 599 ? Number(match[1]) : null;
+  const lower = message.toLowerCase();
+  let category = 'other';
+  if (!match && /fetch failed|network|timeout|timed out/.test(lower)) category = 'network';
+  else if (/sender|from address|domain/.test(lower)) category = 'sender';
+  else if (/api.?key|unauthori[sz]ed|invalid key/.test(lower)) category = 'api_key';
+  else if (/ip address|ip not|unrecognised ip|unrecognized ip/.test(lower)) category = 'ip';
+  else if (/quota|credit|limit/.test(lower)) category = 'quota';
+  else if (/account|suspended|activat/.test(lower)) category = 'account';
+  return { mail_error_status: status, mail_error_category: category };
+}
+
+async function requestRegistration(req, res, body) {
+  const ip = clientIp(req);
+  const email = String(body.email || '').trim().toLowerCase();
+  if (body.website) throw new HttpError(400, 'Регистрация отклонена');
+  if (!EMAIL_RE.test(email)) throw new HttpError(400, 'Укажите корректную почту');
+  if (!mailConfigured()) throw new HttpError(503, 'Отправка писем на сервере не настроена');
+  const ipKey = `reg-request:${ip}`;
+  const emailKey = `reg-request-email:${email}`;
+  if (overLimit(ipKey, REGISTER_MAX, REGISTER_WINDOW_MS) || overLimit(emailKey, VERIFY_SEND_MAX, VERIFY_SEND_WINDOW_MS)) {
+    throw new HttpError(429, 'Слишком много запросов. Попробуйте позже.');
+  }
+  await verifyCaptcha(body.captcha, ip);
+  await checkEmailDomain(email);
+  recordHit(ipKey);
+  recordHit(emailKey);
+  const token = crypto.randomBytes(32).toString('hex');
+  await sb('registration_challenges', { method: 'POST', body: {
+    email, token_hash: sha256(token), expires_at: new Date(Date.now() + VERIFY_TTL_MS).toISOString(),
+  } });
+  const lang = requestLang(req);
+  const link = `${siteUrl(req)}${lang === 'en' ? '/en' : ''}/register?token=${token}`;
+  const text = lang === 'en'
+    ? `To confirm your email and finish creating your DeiX account, open this link: ${link}\nThe link expires in 24 hours. If you did not request it, ignore this email.`
+    : `Чтобы подтвердить почту и завершить создание аккаунта DeiX, откройте ссылку: ${link}\nСсылка действует 24 часа. Если вы не запрашивали её, просто игнорируйте письмо.`;
+  try {
+    await sendMail({ to: email, subject: lang === 'en' ? 'Confirm your email — DeiX' : 'Подтвердите почту — DeiX', text, html: `<p>${lang === 'en' ? 'Confirm your email and finish registration:' : 'Подтвердите почту и завершите регистрацию:'}</p><p><a href="${link.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])}">${lang === 'en' ? 'Finish registration' : 'Завершить регистрацию'}</a></p><p>${lang === 'en' ? 'This link expires in 24 hours. Ignore it if you did not request it.' : 'Ссылка действует 24 часа. Если вы не запрашивали её, игнорируйте письмо.'}</p>` });
+  } catch (e) {
+    console.error('registration mail failed:', e && e.message);
+    try {
+      await sb(`registration_challenges?token_hash=eq.${sha256(token)}`, { method: 'PATCH', body: mailFailureDiagnostic(e) });
+    } catch (diagnosticError) {
+      console.error('registration mail diagnostic could not be saved');
+    }
+    throw new HttpError(502, 'Не удалось отправить письмо. Попробуйте позже.');
+  }
+  return send(res, 200, { ok: true });
+}
+
+async function registrationEmail(req, res, body) {
+  const token = String(body.token || '');
+  if (!/^[0-9a-f]{64}$/.test(token)) throw new HttpError(400, 'Ссылка недействительна или устарела. Запросите новое письмо.');
+  const rows = await sb(`registration_challenges?token_hash=eq.${sha256(token)}&expires_at=gt.${encodeURIComponent(new Date().toISOString())}&select=email&limit=1`);
+  if (!rows || !rows[0]) throw new HttpError(400, 'Ссылка недействительна или устарела. Запросите новое письмо.');
+  return send(res, 200, { ok: true, email: rows[0].email });
+}
+
 async function register(req, res, body) {
   const ip = clientIp(req);
   if (body.website) throw new HttpError(400, 'Регистрация отклонена');
@@ -105,12 +170,27 @@ async function register(req, res, body) {
   if (!EMAIL_RE.test(email)) throw new HttpError(400, 'Укажите корректную почту');
   validatePassword(password);
   if (password !== password2) throw new HttpError(400, 'Пароли не совпадают');
+  const strength = checkPasswordStrength(password, `${username} ${email}`);
+  if (!strength.ok) throw new HttpError(400, strength.error);
   await verifyCaptcha(body.captcha, ip);
   await checkEmailDomain(email);
   recordHit(`reg:${ip}`);
 
+  // Лимит по почте: защита от перебора регистраций по одному адресу
+  // (разные IP, один аккаунт — как при credential stuffing на регистрации).
+  const emailKey = `reg-email:${email}`;
+  if (overLimit(emailKey, REGISTER_MAX, REGISTER_WINDOW_MS)) {
+    throw new HttpError(429, 'Слишком много регистраций с этой почтой. Попробуйте позже.');
+  }
+  recordHit(emailKey);
+
   const taken = await sb(`profiles?username=ilike.${encodeURIComponent(username)}&select=id&limit=1`);
   if (Array.isArray(taken) && taken.length) throw new HttpError(409, 'Это имя пользователя уже занято');
+
+  const token = String(body.token || '');
+  if (!/^[0-9a-f]{64}$/.test(token) || !(await rpc('consume_registration_challenge', { p_token_hash: sha256(token), p_email: email }))) {
+    throw new HttpError(400, 'Ссылка недействительна или устарела. Запросите новое письмо.');
+  }
 
   const created = await auth('admin/users', {
     admin: true,
@@ -124,14 +204,13 @@ async function register(req, res, body) {
     throw new HttpError(502, 'Не удалось создать аккаунт');
   }
 
+  await sb(`profiles?id=eq.${created.data.id}`, { method: 'PATCH', body: { email_verified: true } });
   const session = await signIn(email, password);
   if (!session) throw new HttpError(502, 'Аккаунт создан, но войти не удалось. Попробуйте войти вручную.');
   setSession(res, session);
-  const verification = mailConfigured() ? await sendVerification(req, created.data.id, email, username) : 'off';
   return send(res, 200, {
     ok: true,
-    verification,
-    user: { id: created.data.id, username, email, role: 'user', email_verified: false, mfa: false, aal: 'aal1' },
+    user: { id: created.data.id, username, email, role: 'user', email_verified: true, mfa: false, aal: 'aal1' },
   });
 }
 
@@ -202,12 +281,23 @@ async function login(req, res, body) {
   if (!identifier.includes('@')) {
     email = (await rpc('email_for_username', { p_username: identifier })) || '';
   }
+  // Лимит неудавшихся входов по аккаунту: защита от перебора пароля
+  // с разных IP (credential stuffing), когда IP-лимит не срабатывает.
+  const acctKey = `login-acct:${email}`;
+  if (email && overLimit(acctKey, LOGIN_ACCT_MAX, LOGIN_WINDOW_MS)) {
+    throw new HttpError(429, 'Слишком много неверных попыток входа для этого аккаунта. Подождите 15 минут.');
+  }
   const session = email ? await signIn(email, password) : null;
   if (!session) {
     recordHit(key);
+    if (email) recordHit(acctKey);
     await sleep(400);
-    throw new HttpError(401, 'Неверный логин или пароль');
+    // Эскалация: после неудачи требуем свежий каптча-вызов — бот не сможет
+    // повторить попытку с тем же токеном Turnstile (токены одноразовые).
+    return send(res, 401, { ok: false, error: 'Неверный логин или пароль', captcha_required: true });
   }
+  // Удачный вход сбрасывает счётчик неудач по аккаунту.
+  if (email) clearHits(acctKey);
   const profile = await sb(`profiles?id=eq.${session.user.id}&select=username,role,email_verified`);
   if (!profile[0]) throw new HttpError(403, 'Профиль аккаунта не найден');
   const full = await auth('user', { method: 'GET', token: session.access_token });
@@ -441,6 +531,11 @@ async function changePassword(req, res, body) {
   const next = String(body.next || '');
   validatePassword(next);
   if (next === current) throw new HttpError(400, 'Новый пароль совпадает с текущим');
+  const strength = checkPasswordStrength(next, `${user.username || ''} ${user.email || ''}`);
+  if (!strength.ok) throw new HttpError(400, strength.error);
+  // Смена пароля — критичное действие: при включённой 2FA требуем код
+  // из приложения, чтобы украденная сессия не могла сменить пароль.
+  if (verifiedTotp(user)) await requireTotpCode(user, body);
   if (!(await rpc('verify_user_password', { p_user_id: user.id, p_password: current }))) {
     await sleep(400);
     throw new HttpError(401, 'Текущий пароль указан неверно');
@@ -487,6 +582,10 @@ module.exports = async function handler(req, res) {
         }
         return send(res, 200, { ok: true, user: shown });
       }
+      case 'request_registration':
+        return await requestRegistration(req, res, body);
+      case 'registration_email':
+        return await registrationEmail(req, res, body);
       case 'register':
         return await register(req, res, body);
       case 'login':

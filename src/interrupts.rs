@@ -293,6 +293,14 @@ extern "x86-interrupt" fn machine_check_handler(frame: InterruptStackFrame) -> !
 fn dispatch_fault(frame: &InterruptStackFrame, vector: u8, error_code: u64) -> ! {
     let ctx = crate::diag::panic::PanicContext::from_frame(frame, vector, error_code);
     if ctx.from_user() {
+        if crate::sched::current_is_private_user() {
+            // Test images expose the numeric fault location for diagnosing the
+            // private ELF smoke tests; never read user memory in the handler.
+            if option_env!("DEIX_TEST_ADDRESS_SPACE") == Some("1") && vector == 6 {
+                crate::serial_println!("[vm-test] private invalid opcode rip={:#x}", ctx.rip);
+            }
+            crate::sched::finish_private_user(-(vector as i64));
+        }
         crate::diag::panic::user_fault(&ctx)
     } else {
         crate::diag::panic::kernel_panic(
@@ -342,14 +350,12 @@ extern "x86-interrupt" fn page_fault_handler(frame: InterruptStackFrame, error_c
 // ---------------- обработчики аппаратных прерываний ----------------
 
 extern "x86-interrupt" fn keyboard_interrupt_handler(_frame: InterruptStackFrame) {
-    let scancode = unsafe { inb(0x60) };
-    keyboard::on_scancode(scancode);
+    keyboard::poll_controller();
     send_eoi(1);
 }
 
 extern "x86-interrupt" fn mouse_interrupt_handler(_frame: InterruptStackFrame) {
-    let byte = unsafe { inb(0x60) };
-    crate::mouse::on_data_byte(byte);
+    keyboard::poll_controller();
     send_eoi(12);
 }
 
