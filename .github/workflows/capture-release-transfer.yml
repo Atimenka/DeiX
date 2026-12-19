@@ -1,0 +1,70 @@
+name: Temporary 0.3.0 release transfer
+on:
+  push:
+    branches: ["arena/145ece9a-deix"]
+    paths: [".github/workflows/capture-release-transfer.yml"]
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download public 0.3.0 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download Beta-release3 --repo Atimenka/DeiX --pattern "deix-0.3.0-beta-x86_64.zip" --dir /tmp
+          base64 -w 0 /tmp/deix-0.3.0-beta-x86_64.zip | fold -w 32000 > /tmp/deix030.parts
+          sha256sum /tmp/deix-0.3.0-beta-x86_64.zip
+      - name: Release data 00
+        run: echo "::notice title=deix030-00::$(sed -n '1p' /tmp/deix030.parts)"
+      - name: Release data 01
+        run: echo "::notice title=deix030-01::$(sed -n '2p' /tmp/deix030.parts)"
+      - name: Release data 02
+        run: echo "::notice title=deix030-02::$(sed -n '3p' /tmp/deix030.parts)"
+      - name: Release data 03
+        run: echo "::notice title=deix030-03::$(sed -n '4p' /tmp/deix030.parts)"
+      - name: Release data 04
+        run: echo "::notice title=deix030-04::$(sed -n '5p' /tmp/deix030.parts)"
+      - name: Release data 05
+        run: echo "::notice title=deix030-05::$(sed -n '6p' /tmp/deix030.parts)"
+      - name: Release data 06
+        run: echo "::notice title=deix030-06::$(sed -n '7p' /tmp/deix030.parts)"
+      - name: Release data 07
+        run: echo "::notice title=deix030-07::$(sed -n '8p' /tmp/deix030.parts)"
+      - name: Release data 08
+        run: echo "::notice title=deix030-08::$(sed -n '9p' /tmp/deix030.parts)"
+      - name: Release data 09
+        run: echo "::notice title=deix030-09::$(sed -n '10p' /tmp/deix030.parts)"
+      - name: Release data 10
+        run: echo "::notice title=deix030-10::$(sed -n '11p' /tmp/deix030.parts)"
+      - name: Release data 11
+        run: echo "::notice title=deix030-11::$(sed -n '12p' /tmp/deix030.parts)"
+      - name: Release data 12
+        run: echo "::notice title=deix030-12::$(sed -n '13p' /tmp/deix030.parts)"
+      - name: Release data 13
+        run: echo "::notice title=deix030-13::$(sed -n '14p' /tmp/deix030.parts)"
+      - name: Release data 14
+        run: echo "::notice title=deix030-14::$(sed -n '15p' /tmp/deix030.parts)"
+      - name: Release data 15
+        run: echo "::notice title=deix030-15::$(sed -n '16p' /tmp/deix030.parts)"
+      - name: Release data 16
+        run: echo "::notice title=deix030-16::$(sed -n '17p' /tmp/deix030.parts)"
+      - name: Release data 17
+        run: echo "::notice title=deix030-17::$(sed -n '18p' /tmp/deix030.parts)"
+      - name: Release data 18
+        run: echo "::notice title=deix030-18::$(sed -n '19p' /tmp/deix030.parts)"
+      - name: Release data 19
+        run: echo "::notice title=deix030-19::$(sed -n '20p' /tmp/deix030.parts)"
+      - name: Release data 20
+        run: echo "::notice title=deix030-20::$(sed -n '21p' /tmp/deix030.parts)"
+      - name: Release data 21
+        run: echo "::notice title=deix030-21::$(sed -n '22p' /tmp/deix030.parts)"
+      - name: Release data 22
+        run: echo "::notice title=deix030-22::$(sed -n '23p' /tmp/deix030.parts)"
+      - name: Release data 23
+        run: echo "::notice title=deix030-23::$(sed -n '24p' /tmp/deix030.parts)"
+      - name: Release data 24
+        run: echo "::notice title=deix030-24::$(sed -n '25p' /tmp/deix030.parts)"
+      - name: Release data 25
+        run: echo "::notice title=deix030-25::$(sed -n '26p' /tmp/deix030.parts)"
