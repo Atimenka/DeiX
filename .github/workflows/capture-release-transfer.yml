@@ -14,57 +14,261 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download Beta-release3 --repo Atimenka/DeiX --pattern "deix-0.3.0-beta-x86_64.zip" --dir /tmp
-          base64 -w 0 /tmp/deix-0.3.0-beta-x86_64.zip | fold -w 32000 > /tmp/deix030.parts
+          base64 -w 0 /tmp/deix-0.3.0-beta-x86_64.zip | fold -w 4000 > /tmp/deix030.parts
           sha256sum /tmp/deix-0.3.0-beta-x86_64.zip
       - name: Release data 00
-        run: echo "::notice title=deix030-00::$(sed -n '1p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-000::$(sed -n '1p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-001::$(sed -n '2p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-002::$(sed -n '3p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-003::$(sed -n '4p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-004::$(sed -n '5p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-005::$(sed -n '6p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-006::$(sed -n '7p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-007::$(sed -n '8p' /tmp/deix030.parts)"
       - name: Release data 01
-        run: echo "::notice title=deix030-01::$(sed -n '2p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-008::$(sed -n '9p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-009::$(sed -n '10p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-010::$(sed -n '11p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-011::$(sed -n '12p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-012::$(sed -n '13p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-013::$(sed -n '14p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-014::$(sed -n '15p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-015::$(sed -n '16p' /tmp/deix030.parts)"
       - name: Release data 02
-        run: echo "::notice title=deix030-02::$(sed -n '3p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-016::$(sed -n '17p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-017::$(sed -n '18p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-018::$(sed -n '19p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-019::$(sed -n '20p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-020::$(sed -n '21p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-021::$(sed -n '22p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-022::$(sed -n '23p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-023::$(sed -n '24p' /tmp/deix030.parts)"
       - name: Release data 03
-        run: echo "::notice title=deix030-03::$(sed -n '4p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-024::$(sed -n '25p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-025::$(sed -n '26p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-026::$(sed -n '27p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-027::$(sed -n '28p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-028::$(sed -n '29p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-029::$(sed -n '30p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-030::$(sed -n '31p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-031::$(sed -n '32p' /tmp/deix030.parts)"
       - name: Release data 04
-        run: echo "::notice title=deix030-04::$(sed -n '5p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-032::$(sed -n '33p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-033::$(sed -n '34p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-034::$(sed -n '35p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-035::$(sed -n '36p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-036::$(sed -n '37p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-037::$(sed -n '38p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-038::$(sed -n '39p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-039::$(sed -n '40p' /tmp/deix030.parts)"
       - name: Release data 05
-        run: echo "::notice title=deix030-05::$(sed -n '6p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-040::$(sed -n '41p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-041::$(sed -n '42p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-042::$(sed -n '43p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-043::$(sed -n '44p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-044::$(sed -n '45p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-045::$(sed -n '46p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-046::$(sed -n '47p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-047::$(sed -n '48p' /tmp/deix030.parts)"
       - name: Release data 06
-        run: echo "::notice title=deix030-06::$(sed -n '7p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-048::$(sed -n '49p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-049::$(sed -n '50p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-050::$(sed -n '51p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-051::$(sed -n '52p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-052::$(sed -n '53p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-053::$(sed -n '54p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-054::$(sed -n '55p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-055::$(sed -n '56p' /tmp/deix030.parts)"
       - name: Release data 07
-        run: echo "::notice title=deix030-07::$(sed -n '8p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-056::$(sed -n '57p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-057::$(sed -n '58p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-058::$(sed -n '59p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-059::$(sed -n '60p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-060::$(sed -n '61p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-061::$(sed -n '62p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-062::$(sed -n '63p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-063::$(sed -n '64p' /tmp/deix030.parts)"
       - name: Release data 08
-        run: echo "::notice title=deix030-08::$(sed -n '9p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-064::$(sed -n '65p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-065::$(sed -n '66p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-066::$(sed -n '67p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-067::$(sed -n '68p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-068::$(sed -n '69p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-069::$(sed -n '70p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-070::$(sed -n '71p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-071::$(sed -n '72p' /tmp/deix030.parts)"
       - name: Release data 09
-        run: echo "::notice title=deix030-09::$(sed -n '10p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-072::$(sed -n '73p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-073::$(sed -n '74p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-074::$(sed -n '75p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-075::$(sed -n '76p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-076::$(sed -n '77p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-077::$(sed -n '78p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-078::$(sed -n '79p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-079::$(sed -n '80p' /tmp/deix030.parts)"
       - name: Release data 10
-        run: echo "::notice title=deix030-10::$(sed -n '11p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-080::$(sed -n '81p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-081::$(sed -n '82p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-082::$(sed -n '83p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-083::$(sed -n '84p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-084::$(sed -n '85p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-085::$(sed -n '86p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-086::$(sed -n '87p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-087::$(sed -n '88p' /tmp/deix030.parts)"
       - name: Release data 11
-        run: echo "::notice title=deix030-11::$(sed -n '12p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-088::$(sed -n '89p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-089::$(sed -n '90p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-090::$(sed -n '91p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-091::$(sed -n '92p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-092::$(sed -n '93p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-093::$(sed -n '94p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-094::$(sed -n '95p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-095::$(sed -n '96p' /tmp/deix030.parts)"
       - name: Release data 12
-        run: echo "::notice title=deix030-12::$(sed -n '13p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-096::$(sed -n '97p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-097::$(sed -n '98p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-098::$(sed -n '99p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-099::$(sed -n '100p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-100::$(sed -n '101p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-101::$(sed -n '102p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-102::$(sed -n '103p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-103::$(sed -n '104p' /tmp/deix030.parts)"
       - name: Release data 13
-        run: echo "::notice title=deix030-13::$(sed -n '14p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-104::$(sed -n '105p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-105::$(sed -n '106p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-106::$(sed -n '107p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-107::$(sed -n '108p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-108::$(sed -n '109p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-109::$(sed -n '110p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-110::$(sed -n '111p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-111::$(sed -n '112p' /tmp/deix030.parts)"
       - name: Release data 14
-        run: echo "::notice title=deix030-14::$(sed -n '15p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-112::$(sed -n '113p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-113::$(sed -n '114p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-114::$(sed -n '115p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-115::$(sed -n '116p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-116::$(sed -n '117p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-117::$(sed -n '118p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-118::$(sed -n '119p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-119::$(sed -n '120p' /tmp/deix030.parts)"
       - name: Release data 15
-        run: echo "::notice title=deix030-15::$(sed -n '16p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-120::$(sed -n '121p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-121::$(sed -n '122p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-122::$(sed -n '123p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-123::$(sed -n '124p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-124::$(sed -n '125p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-125::$(sed -n '126p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-126::$(sed -n '127p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-127::$(sed -n '128p' /tmp/deix030.parts)"
       - name: Release data 16
-        run: echo "::notice title=deix030-16::$(sed -n '17p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-128::$(sed -n '129p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-129::$(sed -n '130p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-130::$(sed -n '131p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-131::$(sed -n '132p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-132::$(sed -n '133p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-133::$(sed -n '134p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-134::$(sed -n '135p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-135::$(sed -n '136p' /tmp/deix030.parts)"
       - name: Release data 17
-        run: echo "::notice title=deix030-17::$(sed -n '18p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-136::$(sed -n '137p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-137::$(sed -n '138p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-138::$(sed -n '139p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-139::$(sed -n '140p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-140::$(sed -n '141p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-141::$(sed -n '142p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-142::$(sed -n '143p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-143::$(sed -n '144p' /tmp/deix030.parts)"
       - name: Release data 18
-        run: echo "::notice title=deix030-18::$(sed -n '19p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-144::$(sed -n '145p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-145::$(sed -n '146p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-146::$(sed -n '147p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-147::$(sed -n '148p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-148::$(sed -n '149p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-149::$(sed -n '150p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-150::$(sed -n '151p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-151::$(sed -n '152p' /tmp/deix030.parts)"
       - name: Release data 19
-        run: echo "::notice title=deix030-19::$(sed -n '20p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-152::$(sed -n '153p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-153::$(sed -n '154p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-154::$(sed -n '155p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-155::$(sed -n '156p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-156::$(sed -n '157p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-157::$(sed -n '158p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-158::$(sed -n '159p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-159::$(sed -n '160p' /tmp/deix030.parts)"
       - name: Release data 20
-        run: echo "::notice title=deix030-20::$(sed -n '21p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-160::$(sed -n '161p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-161::$(sed -n '162p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-162::$(sed -n '163p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-163::$(sed -n '164p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-164::$(sed -n '165p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-165::$(sed -n '166p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-166::$(sed -n '167p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-167::$(sed -n '168p' /tmp/deix030.parts)"
       - name: Release data 21
-        run: echo "::notice title=deix030-21::$(sed -n '22p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-168::$(sed -n '169p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-169::$(sed -n '170p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-170::$(sed -n '171p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-171::$(sed -n '172p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-172::$(sed -n '173p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-173::$(sed -n '174p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-174::$(sed -n '175p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-175::$(sed -n '176p' /tmp/deix030.parts)"
       - name: Release data 22
-        run: echo "::notice title=deix030-22::$(sed -n '23p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-176::$(sed -n '177p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-177::$(sed -n '178p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-178::$(sed -n '179p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-179::$(sed -n '180p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-180::$(sed -n '181p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-181::$(sed -n '182p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-182::$(sed -n '183p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-183::$(sed -n '184p' /tmp/deix030.parts)"
       - name: Release data 23
-        run: echo "::notice title=deix030-23::$(sed -n '24p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-184::$(sed -n '185p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-185::$(sed -n '186p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-186::$(sed -n '187p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-187::$(sed -n '188p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-188::$(sed -n '189p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-189::$(sed -n '190p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-190::$(sed -n '191p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-191::$(sed -n '192p' /tmp/deix030.parts)"
       - name: Release data 24
-        run: echo "::notice title=deix030-24::$(sed -n '25p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-192::$(sed -n '193p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-193::$(sed -n '194p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-194::$(sed -n '195p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-195::$(sed -n '196p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-196::$(sed -n '197p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-197::$(sed -n '198p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-198::$(sed -n '199p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-199::$(sed -n '200p' /tmp/deix030.parts)"
       - name: Release data 25
-        run: echo "::notice title=deix030-25::$(sed -n '26p' /tmp/deix030.parts)"
+        run: |
+          echo "::notice title=deix030-200::$(sed -n '201p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-201::$(sed -n '202p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-202::$(sed -n '203p' /tmp/deix030.parts)"
+          echo "::notice title=deix030-203::$(sed -n '204p' /tmp/deix030.parts)"
