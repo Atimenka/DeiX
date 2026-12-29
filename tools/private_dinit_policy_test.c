@@ -86,6 +86,21 @@ __attribute__((noreturn)) void _start(void) {
     fleet.next=3;
     if (dinit_fleet_step(&fleet,&k,0,(uint64_t)dinit_private_time_ms(),&observed)!=DINIT_FLEET_WAIT_DEPENDENCY || observed!=3 ||
         controllers[3].service.phase!=DINIT_IDLE) finish(16);
+    /* Check the dependency guard with real ABI observations. Separate local
+     * controllers do not own or submit operations to the live runtime here. */
+    struct dinit_boot_graph pair; dinit_graph_init(&pair); size_t a,b;
+    if (dinit_graph_add(&pair,names[0],length(names[0]),&a) ||
+        dinit_graph_add(&pair,names[1],length(names[1]),&b) ||
+        dinit_graph_depend(&pair,b,a) || dinit_graph_finalize(&pair)) finish(32);
+    struct dinit_controller ca=recovered, cb=controllers[1];
+    ca.service.phase=DINIT_BACKOFF; cb.service.phase=DINIT_IDLE; cb.service.pid=0;
+    struct dinit_fleet_entry pair_entries[2]={{&ca,0},{&cb,0}};
+    struct dinit_fleet guarded={.entries=pair_entries,.count=2,.next=1,.dependencies=&pair};
+    if (dinit_fleet_step(&guarded,&k,0,(uint64_t)dinit_private_time_ms(),&observed)!=DINIT_FLEET_WAIT_DEPENDENCY ||
+        cb.service.phase!=DINIT_IDLE) finish(32);
+    ca=recovered; guarded.next=1;
+    if (dinit_fleet_step(&guarded,&k,0,(uint64_t)dinit_private_time_ms(),&observed)!=DINIT_FLEET_PROGRESS ||
+        cb.service.phase!=DINIT_RUNNING || cb.service.pid!=controllers[1].service.pid) finish(32);
     /* The delegated service deliberately sends no heartbeat. The monitor
      * must submit a PID-bound stop, consume its completion, and enter backoff. */
     controllers[1].service.max_failures=2;

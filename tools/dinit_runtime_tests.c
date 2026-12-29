@@ -166,6 +166,16 @@ int main(void) {
     assert(!dinit_runtime_get_service_status(&r,2,&service_view) && service_view.phase==DINIT_EXITED && !service_view.pid);
     assert(m.stops==3 && !memcmp(m.stop_order,"cba",3));
     assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)==DINIT_RUNTIME_ERROR);
+    /* c depends on b, which depends on a. A still-recorded Running b must not
+     * let c restart while the transitive ancestor a is merely Created. */
+    setup(&m,&k,&mio,&cio); assert(!dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,3));
+    now=boot(&m,&k,&mio); m.state[2]=3; r.fleet.next=2;
+    assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)==DINIT_RUNTIME_PROGRESS && idx==2 && m.reaps==1);
+    assert(r.controllers[2].service.phase==DINIT_BACKOFF && m.starts[2]==1);
+    m.state[0]=1; now+=1001; r.fleet.next=2;
+    assert(dinit_runtime_step(&r,&k,&mio,now,&idx)==DINIT_RUNTIME_WAIT_DEPENDENCY && idx==2 && m.starts[2]==1);
+    m.state[0]=2; r.fleet.next=2;
+    assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)==DINIT_RUNTIME_PROGRESS && idx==2 && m.starts[2]==2);
     /* Live updates are staged: only policy/deadline/limit change, with no
      * restart or loss of PID, history, graph state or borrowed pointers. */
     setup(&m,&k,&mio,&cio); memset(&scratch,0,sizeof(scratch));

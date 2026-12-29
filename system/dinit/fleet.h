@@ -24,10 +24,11 @@ enum dinit_fleet_result { DINIT_FLEET_ERROR=-1, DINIT_FLEET_IDLE=0,
 /* Executes at most one nonblocking controller step, in round-robin order.
  * Each valid call sets *index to the entry observed, even when that entry
  * fails. Invalid topology leaves *index and all service state unchanged.
- * With a graph, a new start is held while any direct prerequisite is not
- * observed Running. Status is a snapshot, not a readiness protocol or an
- * atomic guarantee against a dependency exiting immediately afterwards.
- * Existing and in-flight services are still observed when a dependency fails.
+ * With a graph, a start or adoption from IDLE/BACKOFF is held while any direct
+ * or transitive prerequisite is not observed Running. Status is a snapshot,
+ * not readiness or an atomic guarantee against a dependency exiting afterwards.
+ * Existing, in-flight and conflict-verification services are still observed
+ * when a dependency fails.
  * Without a graph no dependency checks are made. The owner must handle
  * reported errors and call repeatedly; idle is not a fleet-wide health check. */
 enum dinit_fleet_result dinit_fleet_step(struct dinit_fleet *, const struct dinit_kernel *,

@@ -96,9 +96,11 @@ it can replace the current in-kernel implementation.
 
 `boot_graph.{c,h}` and `boot_supervisor.{c,h}` add a bounded startup-policy
 prototype: stable dependency waves, cycle detection, failure propagation, and
-asynchronous controllers. A dependent stage is released only after the kernel
-reports its prerequisite process Running, not merely Created. Independent work
-can proceed while a start is pending. Host tests exercise ordering, concurrent
+asynchronous controllers. Before starting or adopting from IDLE/BACKOFF the prototype rechecks direct
+and transitive prerequisites as Running, not merely Created; before reporting boot complete it
+rechecks every recorded PID. Independent work and in-flight requests can still
+proceed while another dependency is unavailable. A dependency that never
+returns can leave startup waiting indefinitely; there is no recovery here. Host tests exercise ordering, concurrent
 starts, adoption, and failed dependencies; `tools/test_dinit_prototypes.sh` runs
 all these tests with ASan/UBSan and checks freestanding compilation. These prototypes
 are not yet wired to in-kernel task mechanisms, a production ELF,
@@ -148,10 +150,11 @@ lost requests across a manager restart, or implement manual stop/shutdown.
 `fleet.{c,h}` is a bounded round-robin post-bootstrap dispatcher: each step
 observes one controller, optionally including its heartbeat monitor, and reports
 that service's result without starving others on conflict or uncertainty. An
-optional finalized dependency graph holds new starts while direct prerequisites
-are not observed Running; it continues to observe existing or in-flight services.
-This is a snapshot check, not readiness or an atomic guarantee against a
-prerequisite exiting immediately afterwards. Host tests cover crash/backoff/
+optional finalized dependency graph holds starts or adoptions from IDLE/BACKOFF
+while direct or transitive prerequisites are not observed Running; it continues
+to observe existing, in-flight and conflict-verification services.
+These are sequential snapshot checks, not readiness or an atomic guarantee
+against a prerequisite exiting immediately afterwards. Host tests cover crash/backoff/
 restart, missing dependencies, lost stop results, fairness, and invalid or
 duplicate entries. The test-only ELF exercises one observation through the real
 private ABI. It does not supervise Dinit, stop dependants on later failures,

@@ -1,4 +1,5 @@
 #include "fleet.h"
+#include "dependency.h"
 
 static int valid(const struct dinit_fleet *f, const struct dinit_kernel *k,
                  const struct dinit_monitor_io *io, const size_t *index) {
@@ -39,15 +40,12 @@ enum dinit_fleet_result dinit_fleet_step(struct dinit_fleet *f, const struct din
     struct dinit_fleet_entry *entry=&f->entries[i];
     enum dinit_phase phase=entry->controller->service.phase;
     if (f->dependencies && (phase==DINIT_IDLE || phase==DINIT_BACKOFF)) {
-        uint64_t deps=f->dependencies->nodes[i].dependencies;
+        uint64_t deps=0;
+        if (dinit_dependency_ancestors(f->dependencies,i,&deps)) return DINIT_FLEET_ERROR;
         for (size_t j=0;j<f->count;++j) if (deps & (UINT64_C(1)<<j)) {
-            const struct dinit_service *prerequisite=&f->entries[j].controller->service;
-            if (prerequisite->phase!=DINIT_RUNNING || !prerequisite->pid) return DINIT_FLEET_WAIT_DEPENDENCY;
-            uint32_t state=0, has_exit=0; int32_t code=0;
-            int r=k->status(k->ctx,prerequisite->pid,&state,&code,&has_exit);
-            if (r==-2 || r==-11) return DINIT_FLEET_WAIT_DEPENDENCY;
-            if (r!=0 || has_exit>1 || (state==2 && has_exit)) return DINIT_FLEET_ERROR;
-            if (state!=2) return DINIT_FLEET_WAIT_DEPENDENCY;
+            int running=dinit_dependency_observe(k,&f->entries[j].controller->service);
+            if (running<0) return DINIT_FLEET_ERROR;
+            if (!running) return DINIT_FLEET_WAIT_DEPENDENCY;
         }
     }
     if (entry->monitor) {
