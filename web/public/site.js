@@ -36,8 +36,6 @@ async function postJson(url, body, extraHeaders) {
     const err = new Error((data && data.error) || tr('Ошибка сервера ({status})', { status: resp.status }));
     err.status = resp.status;
     err.code = data && data.code;
-    // Флаг эскалации капчи: сервер просит свежий Turnstile-вызов.
-    err.captcha_required = Boolean(data && data.captcha_required);
     throw err;
   }
   return data;
@@ -246,33 +244,6 @@ function showBanner(parts) {
   nav.after(el('div', { id: 'site-banner', class: 'banner', role: 'status' }, [icon('alert'), ...parts]));
 }
 
-/**
- * Статус сайта из БД (site_meta): если включен флаг обслуживания —
- * показываем информативный банер с кнопкой «Понятно».
- */
-async function siteStatusBanner() {
-  try {
-    const resp = await fetch('/api/status', {
-      headers: { 'x-deix-lang': LANG },
-      credentials: 'same-origin',
-    });
-    if (!resp.ok) return;
-    const data = await resp.json();
-    if (!data || !data.maintenance) return;
-    const dismiss = () => {
-      const banner = document.getElementById('site-banner');
-      if (banner) banner.remove();
-    };
-    showBanner([
-      el('b', { text: tr('Временное обслуживание') }),
-      el('span', { class: 'grow', text: tr('Сайт временно недоступен: проводятся обновления. Возвращайтесь через некоторое время.') }),
-      el('button', { class: 'btn small', type: 'button', text: tr('Понятно'), onclick: dismiss }),
-    ]);
-  } catch {
-    /* статус-банер не критичный: при сбое просто ничего не показываем */
-  }
-}
-
 async function resendVerification(button) {
   button.disabled = true;
   try {
@@ -452,17 +423,24 @@ if (location.hostname.toLowerCase().endsWith('.vercel.app')) {
   document.head.append(noticeStyle);
   const notice = document.createElement('aside');
   notice.className = 'migration-notice';
-  notice.setAttribute('aria-label', document.documentElement.lang === 'en' ? 'Website moved' : 'Сайт переехал');
-  const text = document.createElement('span');
-  text.textContent = document.documentElement.lang === 'en'
-    ? 'This website is outdated and has moved to '
-    : 'Этот сайт устарел и переехал на ';
+  const isEnglish = document.documentElement.lang === 'en';
+  notice.setAttribute('aria-label', isEnglish ? 'Important website notice' : 'Важное уведомление о сайте');
+  const heading = document.createElement('strong');
+  heading.className = 'migration-notice__heading';
+  heading.textContent = isEnglish ? 'This website is outdated' : 'Этот сайт устарел';
+  const text = document.createElement('p');
+  text.className = 'migration-notice__text';
+  text.textContent = isEnglish
+    ? 'It will be shut down soon. Please visit our new website:'
+    : 'Скоро он будет отключён. Переходите на наш новый сайт:';
   const link = document.createElement('a');
+  link.className = 'migration-notice__link';
   link.href = 'https://www.deix.work.gd/';
   link.textContent = 'www.deix.work.gd';
-  notice.append(text, link);
+  notice.append(heading, text, link);
   document.body.prepend(notice);
 }
+
 
 buildLayout();
 try {
@@ -477,4 +455,3 @@ try {
 enhancePasswords();
 enhanceMotion();
 renderNav();
-siteStatusBanner();
