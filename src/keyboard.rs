@@ -4,7 +4,19 @@
 
 use crate::spinlock::SpinLock;
 use crate::sync::without_interrupts;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+// Diagnostic counters only; never retain or log the scan codes or text.
+static INIT_ACK: AtomicBool = AtomicBool::new(false);
+static INPUT_BYTES: AtomicU32 = AtomicU32::new(0);
+static AUX_BYTES: AtomicU32 = AtomicU32::new(0);
+static SET2_ACK: AtomicBool = AtomicBool::new(false);
+static RAW_SET2: AtomicBool = AtomicBool::new(false);
+static SET2_DECODER: SpinLock<crate::ps2_set2::Decoder> = SpinLock::new(crate::ps2_set2::Decoder::new());
+pub fn diagnostic_status() -> (bool, u32, u32, bool) {
+    (INIT_ACK.load(Ordering::Relaxed), INPUT_BYTES.load(Ordering::Relaxed),
+     AUX_BYTES.load(Ordering::Relaxed), SET2_ACK.load(Ordering::Relaxed))
+}
 
 const ESCAPE_SCANCODE: u8 = 0x01;
 static ESCAPE_PRESSED: AtomicBool = AtomicBool::new(false);
@@ -133,6 +145,109 @@ const fn build_ascii_table_shift() -> [u8; 128] {
     table
 }
 
+// i8042 can be left disabled or in a non-translated scan set by firmware.
+// Bound every wait: machines without a PS/2 controller must still boot.
+fn wait_input_empty() -> bool {
+    for _ in 0..100_000 {
+        let status = unsafe { crate::port::inb(0x64) };
+        if status == 0xff { return false; }
+        if status & 2 == 0 { return true; }
+        core::hint::spin_loop();
+    }
+    false
+}
+
+fn read_controller_response() -> Option<u8> {
+    for _ in 0..100_000 {
+        let status = unsafe { crate::port::inb(0x64) };
+        if status == 0xff { return None; }
+        if status & 1 != 0 {
+            let byte = unsafe { crate::port::inb(0x60) };
+            if status & 0x20 != 0 { crate::mouse::on_data_byte(byte); continue; }
+            return Some(byte);
+        }
+        core::hint::spin_loop();
+    }
+    None
+}
+
+// Send keyboard commands with bounded RESEND handling. The keyboard must
+// emit set 2 when controller translation is enabled; firmware may leave a
+// different scan set selected.
+fn keyboard_command(byte: u8) -> bool {
+    for _ in 0..3 {
+        if !wait_input_empty() { return false; }
+        unsafe { crate::port::outb(0x60, byte); }
+        match read_controller_response() {
+            Some(0xfa) => return true,
+            Some(0xfe) => continue,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Enable the first PS/2 port, IRQ1, and set-1 translation. Do not reset the
+/// controller or touch firmware/SATA settings; preserve the mouse config.
+pub fn init() -> bool {
+    let ok = without_interrupts(|| {
+        if !wait_input_empty() { return false; }
+        unsafe { crate::port::outb(0x64, 0xae); }
+        if !wait_input_empty() { return false; }
+        unsafe { crate::port::outb(0x64, 0x20); }
+        let Some(config) = read_controller_response() else { return false; };
+        if !wait_input_empty() { return false; }
+        unsafe { crate::port::outb(0x64, 0x60); }
+        if !wait_input_empty() { return false; }
+        unsafe { crate::port::outb(0x60, (config | 0x41) & !0x10); }
+        // Some real i8042 implementations do not implement translation.
+        // Read the config back rather than assuming the write took effect.
+        let readback = if wait_input_empty() {
+            unsafe { crate::port::outb(0x64, 0x20); }
+            read_controller_response()
+        } else { None };
+        // Make the assumed scan set explicit. Always re-enable scanning even
+        // when changing the set is unsupported or an ACK is missing.
+        let disabled = keyboard_command(0xf5);
+        let set2 = if disabled { keyboard_command(0xf0) && keyboard_command(0x02) } else { false };
+        let enabled = keyboard_command(0xf4);
+        SET2_ACK.store(set2, Ordering::Relaxed);
+        RAW_SET2.store(set2 && readback.is_some_and(|v| v != 0xff && v & 0x40 == 0), Ordering::Relaxed);
+        if RAW_SET2.load(Ordering::Relaxed) { crate::serial_println!("[keyboard] using raw set-2 decoder"); }
+        if !set2 { crate::serial_println!("[keyboard] scan set 2 not confirmed"); }
+        enabled
+    });
+    INIT_ACK.store(ok, Ordering::Relaxed);
+    crate::serial_println!("[keyboard] i8042 init {} (IRQ + polling)", if ok { "OK" } else { "unconfirmed" });
+    ok
+}
+
+/// Drain one pending byte using the status AUX bit rather than assuming the
+/// IRQ line identifies its source. Used both by IRQ1/IRQ12 and as a fallback
+/// on machines whose firmware does not deliver an IRQ for every key.
+pub fn poll_controller() {
+    let status = unsafe { crate::port::inb(0x64) };
+    if status == 0xff || status & 1 == 0 { return; }
+    let byte = unsafe { crate::port::inb(0x60) };
+    if status & 0xc0 != 0 { return; } // parity or timeout error
+    if status & 0x20 != 0 {
+        AUX_BYTES.fetch_add(1, Ordering::Relaxed);
+        crate::mouse::on_data_byte(byte);
+    }
+    else {
+        INPUT_BYTES.fetch_add(1, Ordering::Relaxed);
+        if RAW_SET2.load(Ordering::Relaxed) {
+            let translated = SET2_DECODER.lock().feed(byte);
+            if let Some((extended, code)) = translated {
+                if extended { on_scancode(0xe0); }
+                on_scancode(code);
+            }
+        } else {
+            on_scancode(byte);
+        }
+    }
+}
+
 pub fn on_scancode(scancode: u8) {
     if scancode == EXTENDED_PREFIX_BYTE {
         EXTENDED_PREFIX.store(true, Ordering::Relaxed);
@@ -185,8 +300,21 @@ pub fn on_scancode(scancode: u8) {
     }
 }
 
+/// HID keyboards feed the same queue as PS/2 without sharing shift state.
+/// The EHCI worker can be interrupted by IRQ1, so protect the queue lock.
+pub fn usb_input(input: crate::usb_keyboard::Input) {
+    without_interrupts(|| match input {
+        crate::usb_keyboard::Input::Byte(b) => QUEUE.lock().push(b),
+        crate::usb_keyboard::Input::Escape => ESCAPE_PRESSED.store(true, Ordering::Relaxed),
+        crate::usb_keyboard::Input::Super => SUPER_PRESSED.store(true, Ordering::Relaxed),
+    });
+}
+
 pub fn try_read_char() -> Option<u8> {
-    without_interrupts(|| QUEUE.lock().pop())
+    without_interrupts(|| {
+        poll_controller();
+        QUEUE.lock().pop()
+    })
 }
 
 pub fn try_read_escape() -> bool {

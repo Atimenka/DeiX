@@ -1,0 +1,10 @@
+[service]
+name=policy-runtime-a
+spawn=elf:/system/tests/private_managed_probe.elf
+restart=always
+
+[service]
+name=policy-runtime-b
+spawn=elf:/system/tests/private_managed_probe.elf
+deps=policy-runtime-a
+restart=on-fail

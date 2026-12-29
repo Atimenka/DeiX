@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Account — DeiX OS</title>
-  <meta name="theme-color" content="#0b0b0c">
+  <meta name="theme-color" content="#109793">
   <link rel="alternate" hreflang="ru" href="/account">
   <link rel="alternate" hreflang="en" href="/en/account">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -156,9 +156,30 @@
               <label>Current password <input id="pw-current" type="password" autocomplete="current-password" required></label>
               <label>New password (8+ characters) <input id="pw-next" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
               <label>Repeat the new password <input id="pw-next2" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+              <label id="pw-code-label" hidden><span id="pw-code-text">Code from your 2FA app</span> <input id="pw-code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="······" aria-label="2FA code" required></label>
               <div><button class="btn primary" type="submit">Change password</button></div>
             </form>
             <div class="result" id="pw-result" hidden></div>
+          </div>
+
+          <div class="panel">
+            <h3 id="sync-title">Settings sync</h3>
+            <p class="hint" id="sync-hint">Desktop settings are synchronised between devices. In DeiX run <code>cloud sync</code> to send the current settings and <code>cloud pull</code> to load the saved ones.</p>
+            <div id="sync-content"></div>
+          </div>
+
+          <div class="panel">
+            <h3>Shared clipboard</h3>
+            <p class="hint" id="clip-hint">Text between devices. In DeiX: <code>cloud clip set "text"</code> to send, <code>cloud clip get</code> to receive.</p>
+            <div class="row-gap">
+              <textarea id="clip-text" rows="3" maxlength="4000" placeholder="Clipboard text…" aria-label="Clipboard text"></textarea>
+            </div>
+            <div class="row-gap">
+              <button class="btn primary" id="clip-save" type="button">Save</button>
+              <button class="btn" id="clip-copy" type="button">Copy</button>
+              <button class="btn small" id="clip-refresh" type="button">Refresh</button>
+            </div>
+            <div class="result" id="clip-result" hidden></div>
           </div>
         </section>
       </div>

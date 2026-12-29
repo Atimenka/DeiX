@@ -150,20 +150,18 @@ impl ServiceDescriptor {
         desc
     }
 
+    /// Recovery may reattach only a process with exactly the expected image
+    /// and authority. This is supervisor policy, not a kernel decision.
+    pub fn can_reconcile(&self, path: &str, uid: u32, caps: u64, expected_caps: u64) -> bool {
+        self.kind == ServiceKind::Process && !self.binary_path.is_empty()
+            && self.binary_path == path && uid == 0 && caps == expected_caps
+    }
+
     /// Проверка, готов ли сервис к перезапуску с учётом backoff
     pub fn can_restart(&self, now: u64) -> bool {
-        if self.status == ServiceStatus::Stopped {
-            return false;
-        }
-        if self.crash_count >= self.max_restarts {
-            return false;
-        }
-        match self.restart_policy {
-            RestartPolicy::UnlessStopped => true,
-            RestartPolicy::Always | RestartPolicy::OnFailure => {
-                now.saturating_sub(self.last_crash_time) >= self.restart_backoff_ms
-            }
-        }
+        self.status == ServiceStatus::Restarting
+            && self.crash_count < self.max_restarts
+            && now.saturating_sub(self.last_crash_time) >= self.restart_backoff_ms
     }
 
     /// Отметка активности встроенной службы (подсистема ядра работает)
@@ -178,11 +176,6 @@ impl ServiceDescriptor {
         self.status = ServiceStatus::Running;
         self.pid = Some(pid);
         self.last_start_time = now;
-        // Если служба проработала достаточно долго (более 30 секунд), сбрасываем счётчик крашей
-        if now.saturating_sub(self.last_crash_time) > 30_000 {
-            self.crash_count = 0;
-            self.restart_backoff_ms = 500;
-        }
     }
 
     /// Обработка штатного завершения
@@ -197,9 +190,17 @@ impl ServiceDescriptor {
 
     /// Обработка аварийного падения / ликвидации
     pub fn mark_crashed(&mut self, signal: i32, now: u64) -> bool {
+        // Reset only after an actually running process survives the window;
+        // time spent waiting to restart does not count as healthy uptime.
+        if self.status == ServiceStatus::Running
+            && now.saturating_sub(self.last_start_time) >= 30_000
+        {
+            self.crash_count = 0;
+            self.restart_backoff_ms = 500;
+        }
         self.last_crash_time = now;
-        self.crash_count += 1;
-        self.restart_backoff_ms = (self.restart_backoff_ms * 2).min(10_000);
+        self.crash_count = self.crash_count.saturating_add(1);
+        self.restart_backoff_ms = self.restart_backoff_ms.saturating_mul(2).min(10_000);
         self.pid = None;
 
         if signal != 0 {

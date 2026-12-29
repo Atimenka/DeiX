@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Privacy Policy — DeiX OS</title>
   <meta name="description" content="What data DeiX OS keeps on the server, what stays in your browser, who receives it and how to have it deleted.">
-  <meta name="theme-color" content="#0b0b0c">
+  <meta name="theme-color" content="#109793">
   <link rel="alternate" hreflang="ru" href="/privacy">
   <link rel="alternate" hreflang="en" href="/en/privacy">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -125,7 +125,7 @@
           <h2>5. Email verification</h2>
           <p>5.1. <b>Domain check at registration (always active).</b> The Service rejects addresses from a list of disposable mail services and checks through DNS that the domain after the “@” has a mail server (an MX record, or an IPv4 address record if there is none). For this the server function sends the public DNS resolver <b>only the domain part</b> of the address; the local part (before the “@”) is not transmitted. If the DNS query itself fails because of an outage, the address is not rejected: a resolver failure does not prove that there is no mail. This check does not prove that the mailbox exists or belongs to you.</p>
           <p>5.2. <b>Verification link email (active if the operator turned sending on).</b> After registration an email with a link is sent to the address you gave. The token in the link is random (256 bits), valid for 24 hours and works once; only its hash is stored in the database. The mail is sent by the mail service SMTP2GO, Resend or Brevo in the language of the page you registered on: it receives your address, your username and the text of the message. You can request another email in your account no more than three times per hour.</p>
-          <p>5.3. <b>What verification does.</b> While email sending is not turned on, verification blocks nothing. When it is on, unverified accounts do not receive dev-mode keys and cannot submit requests. Verification does not block signing in.</p>
+          <p>5.3. <b>What verification does.</b> New accounts can only be created after the address is confirmed through an email link. If email sending is unavailable, registration is unavailable. Existing unverified accounts may still sign in; when email is configured, they cannot obtain dev-mode keys or submit requests until verified.</p>
           <p>5.4. <b>Which emails we send.</b> Only service messages: the verification link. There are no newsletters, news or advertising, and there will be none without your separate consent.</p>
         </section>
 
@@ -367,12 +367,17 @@
               <thead><tr><th>Table</th><th>Fields</th><th>Purpose</th></tr></thead>
               <tbody>
                 <tr><td><code>profiles</code></td><td>account id, username, role, creation date, email verified flag</td><td>Profile and access rights</td></tr>
+                <tr><td><code>registration_challenges</code></td><td>email address, token hash, expiry, creation date</td><td>Verification before account creation; the token expires after 24 hours and records are removed on use</td></tr>
                 <tr><td><code>email_verifications</code></td><td>account id, token hash, expiry, time of use, creation date</td><td>Email verification</td></tr>
                 <tr><td><code>mfa_backup_codes</code></td><td>account id, code hash, time of use, creation date</td><td>2FA backup codes</td></tr>
                 <tr><td><code>device_links</code></td><td>device identifier, account id, link code and its expiry, creation and linking dates</td><td>Connecting a device to an account</td></tr>
                 <tr><td><code>dev_unlocks</code></td><td>device identifier and name, note, source, status, account id, times of submission, decision and use, who decided</td><td>Dev-mode key requests</td></tr>
                 <tr><td><code>dev_keys</code></td><td>record id, account id, time</td><td>Key issuance limit</td></tr>
                 <tr><td><code>dev_settings</code></td><td>service settings, for example whether requests are open</td><td>Service settings; no personal data</td></tr>
+<tr><td><code>site_meta</code></td><td>setting key, its value, time of change</td><td>System settings of the Service (version, maintenance flag); no personal data</td></tr>
+                <tr><td><code>audit_log</code></td><td>record id, event, who performed the action (account id), details, time</td><td>Service event journal; contains no profile data</td></tr>
+                <tr><td><code>user_settings</code></td><td>account id, theme, accent, wallpaper style, performance profile, language, update time</td><td>Synchronising desktop settings between devices</td></tr>
+                <tr><td><code>cloud_clipboard</code></td><td>account id, clipboard text, creation time</td><td>Shared clipboard between devices</td></tr>
                 <tr><td><code>os_releases</code></td><td>version, title, description, file, size, checksum, publication status, download counter, who created it</td><td>Images for download</td></tr>
                 <tr><td><code>os_updates</code></td><td>build, version, channel, manifest, signature, payload path and size, publication status, download counter, who created it</td><td>The OS update center</td></tr>
               </tbody>
