@@ -11,7 +11,7 @@ static const unsigned char manifest[]=
 static const unsigned char good_config[]="on boot\nmount erofs /dev/system /system ro\nmount ext2 /dev/data /userdata rw\n";
 struct mock { const unsigned char *config; size_t len; int state[3],alive[3],fail_start[3],poll_error;
     uint64_t caps[3]; unsigned starts[3],stops,reaps; char stop_order[4]; };
-static struct dinit_runtime r;
+static struct dinit_runtime r, scratch, saved;
 static const struct dinit_runtime_options options[3]={
     {.name="a",.name_len=1,.image_path=PATH,.image_path_len=sizeof(PATH)-1,.max_failures=3},
     {.name="b",.name_len=1,.image_path=PATH,.image_path_len=sizeof(PATH)-1,.caps=UINT64_C(1)<<10,.max_failures=3,.monitor_heartbeat=1},
@@ -127,6 +127,57 @@ int main(void) {
     assert(event==DINIT_RUNTIME_SHUTDOWN_COMPLETE && r.phase==DINIT_RUNTIME_STOPPED);
     assert(m.stops==3 && !memcmp(m.stop_order,"cba",3));
     assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)==DINIT_RUNTIME_ERROR);
+    /* Live updates are staged: only policy/deadline/limit change, with no
+     * restart or loss of PID, history, graph state or borrowed pointers. */
+    setup(&m,&k,&mio,&cio); memset(&scratch,0,sizeof(scratch));
+    assert(!dinit_runtime_prepare_snapshots(&r,&cio,&manifest_io,options,3));
+    now=boot(&m,&k,&mio);
+    unsigned char revised[sizeof(manifest)]; memcpy(revised,manifest,sizeof(manifest));
+    char *restart=strstr((char *)revised,"restart=always"); assert(restart); memcpy(restart+8,"onfail",6);
+    char *deadline=strstr((char *)revised,"deadline_ms=100"); assert(deadline); memcpy(deadline+12,"250",3);
+    struct changing_source updated={.bytes=revised,.len=sizeof(revised)-1,.generation=6};
+    struct dinit_config_io revised_io={&updated,changing_generation,changing_read};
+    struct dinit_runtime_options reload_options[3]; memcpy(reload_options,options,sizeof(reload_options)); reload_options[0].max_failures=9;
+    const char *old_name=r.controllers[0].name, *old_path=r.controllers[0].service.desired.path;
+    r.controllers[0].service.failures=2;
+    assert(!dinit_runtime_reload(&r,&scratch,&cio,&revised_io,reload_options,3));
+    assert(r.phase==DINIT_RUNTIME_ACTIVE && r.controllers[0].service.policy==DINIT_ON_FAILURE &&
+        r.controllers[0].service.max_failures==9 && r.controllers[0].service.failures==2 &&
+        r.controllers[0].service.pid==10 && r.controllers[0].name==old_name &&
+        r.controllers[0].service.desired.path==old_path && r.monitors[1].timeout_ms==250 &&
+        r.graph.nodes[0].state==DINIT_GRAPH_OK && r.manifest_generation==6 && m.starts[0]==1 && !m.stops);
+    assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)!=DINIT_RUNTIME_ERROR);
+    /* In-flight heartbeat stops reject reload before touching the source;
+     * failed preparation and incompatible graph or authority preserve every
+     * byte of the live object and issue no kernel calls. */
+    memset(&scratch,0,sizeof(scratch)); r.monitors[1].stop_token=99; memcpy(&saved,&r,sizeof(r));
+    assert(dinit_runtime_reload(&r,&scratch,&cio,&revised_io,reload_options,3)==-16);
+    assert(!memcmp(&saved,&r,sizeof(r)) && scratch.phase==DINIT_RUNTIME_EMPTY);
+    r.monitors[1].stop_token=0; memcpy(&saved,&r,sizeof(r));
+    struct dinit_config_io missing={&updated,unavailable,changing_read};
+    assert(dinit_runtime_reload(&r,&scratch,&cio,&missing,reload_options,3)==-2);
+    assert(!memcmp(&saved,&r,sizeof(r)) && scratch.phase==DINIT_RUNTIME_FAULT);
+    memset(&scratch,0,sizeof(scratch)); updated.generation=5;
+    assert(dinit_runtime_reload(&r,&scratch,&cio,&revised_io,reload_options,3)==-116);
+    assert(!memcmp(&saved,&r,sizeof(r))); updated.generation=7;
+    unsigned char altered_init[sizeof(good_config)]; memcpy(altered_init,good_config,sizeof(good_config));
+    altered_init[2]='\t'; struct mock init_changed={.config=altered_init,.len=sizeof(altered_init)-1};
+    struct dinit_config_io init_changed_io={&init_changed,generation,read_config};
+    memset(&scratch,0,sizeof(scratch));
+    assert(dinit_runtime_reload(&r,&scratch,&init_changed_io,&revised_io,reload_options,3)==-95);
+    assert(!memcmp(&saved,&r,sizeof(r)));
+    memset(&scratch,0,sizeof(scratch)); reload_options[0].caps=UINT64_C(1)<<7;
+    assert(dinit_runtime_reload(&r,&scratch,&cio,&revised_io,reload_options,3)==-95);
+    assert(!memcmp(&saved,&r,sizeof(r)));
+    memset(&scratch,0,sizeof(scratch)); reload_options[0].caps=0;
+    char *dep=strstr((char *)revised,"deps=b"); assert(dep); dep[5]='a';
+    updated.generation=6;
+    assert(dinit_runtime_reload(&r,&scratch,&cio,&revised_io,reload_options,3)==-116);
+    assert(!memcmp(&saved,&r,sizeof(r))); updated.generation=7;
+    memset(&scratch,0,sizeof(scratch));
+    assert(dinit_runtime_reload(&r,&scratch,&cio,&revised_io,reload_options,3)==-95);
+    assert(!memcmp(&saved,&r,sizeof(r)) && m.starts[0]==1 && m.starts[1]==1 && m.starts[2]==1 && !m.stops);
+    assert(dinit_runtime_reload(&r,&r,&cio,&revised_io,reload_options,3)==-22);
     /* A lost stop result freezes shutdown: no dependent or prerequisite gets
      * another stop until external recovery resolves the in-flight request. */
     setup(&m,&k,&mio,&cio); assert(!dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,3));

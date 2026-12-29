@@ -49,8 +49,18 @@ manifest fixture is shipped only in test images. The prepare path now checks
 both snapshot generations again after planning and retries boundedly if either
 changed. Given the kernel's monotonic non-reused generations, a successful pair
 was simultaneously current at some instant; this does not make separate source
-updates transactional, nor does it implement a live reload. The runtime is
-deliberately not installed as production Dinit: it still cannot handle built-in
+updates transactional. An experimental, explicit `dinit_runtime_reload` API
+now stages a snapshot pair in separate caller-owned storage, rejects stale or
+incompatible inputs and busy/in-flight fleets without mutating the active
+runtime, then applies same-layout restart policy, failure limit and heartbeat
+deadline changes without changing PIDs or restart history. It assumes exclusive
+access and the same monotonic generation domains; it never calls the kernel.
+Changes to init bytes, service identities/order, paths, grants, dependencies or
+monitor enablement require other reconciliation and are rejected. It does not
+actually mount devices, establish readiness, watch sources, or provide a full
+live reload. Host tests exercise application, preservation on error, and busy and
+incompatible cases; this API is not wired to the private ELF or production.
+The runtime is deliberately not installed as production Dinit: it still cannot handle built-in
 `proc:` tasks, MEX, mount execution, sessions, CLI, security policy, manager
 recovery or login gating. Config mount checks do not mount or authenticate
 devices. Options are trusted caller-supplied policy, not inferred from the

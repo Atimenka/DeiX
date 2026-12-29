@@ -61,6 +61,28 @@ int dinit_runtime_prepare(struct dinit_runtime *, const struct dinit_config_io *
  * atomic pair, and no live reload/application is performed by this function. */
 int dinit_runtime_prepare_snapshots(struct dinit_runtime *, const struct dinit_config_io *init_io,
     const struct dinit_config_io *manifest_io, const struct dinit_runtime_options *, size_t options_count);
+/* Experimental, single-owner live policy update. scratch must be a distinct,
+ * zero-initialized, non-overlapping runtime, and all input/callback storage must
+ * remain immutable and disjoint from both runtimes. Nothing may step, inspect,
+ * or mutate either runtime concurrently or re-enter from the callbacks.
+ *
+ * A prepared snapshot pair is validated in scratch first. Only a fully running
+ * fleet with no in-flight requests is eligible. Same-length manifest changes
+ * that preserve service order, name/path offsets and identities, capabilities,
+ * dependency graph and monitor enablement can change restart policy, failure
+ * limits and heartbeat deadlines. Init bytes must be unchanged. Any other
+ * valid change returns -95 (restart/reconciliation required); busy state returns
+ * -16. Read/validation errors propagate. On any error the active runtime is
+ * untouched, although scratch is consumed and must be reset by the caller.
+ * Both sources must be the same monotonic, non-reusing generation domains as
+ * used during preparation; a generation older than the active one returns
+ * -116, as does changed manifest content under an unchanged generation.
+ * Success preserves live process IDs, restart history and graph state;
+ * updates generations and the owned manifest bytes. It makes no kernel calls
+ * and does not establish readiness or atomicity of separately updated files. */
+int dinit_runtime_reload(struct dinit_runtime *active, struct dinit_runtime *scratch,
+    const struct dinit_config_io *init_io, const struct dinit_config_io *manifest_io,
+    const struct dinit_runtime_options *, size_t options_count);
 /* One bounded nonblocking step. *service_index is SIZE_MAX for boot-wide
  * events; fleet and shutdown events identify the entry when one was observed.
  * A service event is local, not an assertion about global health. */

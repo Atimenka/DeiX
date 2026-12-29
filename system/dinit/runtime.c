@@ -84,6 +84,77 @@ int dinit_runtime_prepare_snapshots(struct dinit_runtime *r,const struct dinit_c
     }
     return prepare_failed(r,-116);
 }
+/* Validate an existing borrowed pointer and require it to retain the same
+ * offset in the staged owned buffer. uintptr arithmetic avoids comparing or
+ * subtracting pointers from unrelated objects. */
+static int same_offset(const unsigned char *a,const char *ap,const unsigned char *b,const char *bp,
+                       size_t len,size_t bytes) {
+    uintptr_t aa=(uintptr_t)a, ab=(uintptr_t)ap, ba=(uintptr_t)b, bb=(uintptr_t)bp;
+    if (!ap || !bp || ab<aa || bb<ba) return 0;
+    uintptr_t ao=ab-aa, bo=bb-ba;
+    return ao==bo && ao<=len && bytes<=len-(size_t)ao;
+}
+static int unchanged_bytes(const unsigned char *a,const unsigned char *b,size_t len) {
+    for (size_t i=0;i<len;++i) if (a[i]!=b[i]) return 0;
+    return 1;
+}
+int dinit_runtime_reload(struct dinit_runtime *r,struct dinit_runtime *staged,
+    const struct dinit_config_io *init_io,const struct dinit_config_io *manifest_io,
+    const struct dinit_runtime_options *options,size_t n) {
+    if (!r || !staged) return INVALID;
+    uintptr_t a=(uintptr_t)r, b=(uintptr_t)staged;
+    if ((a<=b && b-a<sizeof(*r)) || (b<a && a-b<sizeof(*r))) return INVALID;
+    if (r->phase!=DINIT_RUNTIME_ACTIVE || staged->phase!=DINIT_RUNTIME_EMPTY ||
+        !r->fleet.count || r->fleet.count>DINIT_MANIFEST_MAX_SERVICES ||
+        r->fleet.count!=r->manifest.count || !r->graph.finalized ||
+        r->graph.count!=r->fleet.count || r->fleet.entries!=r->entries ||
+        r->fleet.dependencies!=&r->graph) return BUSY;
+    size_t count=r->fleet.count;
+    for (size_t i=0;i<count;++i) {
+        const struct dinit_service *s=&r->controllers[i].service;
+        const struct dinit_monitor *m=r->entries[i].monitor;
+        if (r->entries[i].controller!=&r->controllers[i] || s->phase!=DINIT_RUNNING || !s->pid || s->token ||
+            (m && (m!=&r->monitors[i] || m->controller!=&r->controllers[i] || m->stop_token || m->uncertain))) return BUSY;
+    }
+    int rc=dinit_runtime_prepare_snapshots(staged,init_io,manifest_io,options,n);
+    if (rc) return rc;
+    /* Reject an older source or accidentally switching to a stale provider.
+     * As with prepare_snapshots, generation values are meaningful only for the
+     * same monotonic, non-reusing source. */
+    if (staged->config_generation<r->config_generation || staged->manifest_generation<r->manifest_generation)
+        return -116;
+    if (r->config_len>sizeof(r->config_bytes) || r->manifest_len>sizeof(r->manifest_bytes)) return INVALID;
+    if (r->manifest_generation && staged->manifest_generation==r->manifest_generation &&
+        (r->manifest_len!=staged->manifest_len || !unchanged_bytes(r->manifest_bytes,staged->manifest_bytes,r->manifest_len)))
+        return -116;
+    if (r->config_len!=staged->config_len || r->manifest_len!=staged->manifest_len ||
+        count!=staged->manifest.count || !unchanged_bytes(r->config_bytes,staged->config_bytes,r->config_len))
+        return UNSUPPORTED;
+    for (size_t i=0;i<count;++i) {
+        const struct dinit_controller *old=&r->controllers[i], *next=&staged->controllers[i];
+        const struct dinit_identity *oi=&old->service.desired, *ni=&next->service.desired;
+        const struct dinit_graph_node *og=&r->graph.nodes[i], *ng=&staged->graph.nodes[i];
+        if (!equal_bytes(old->name,old->name_len,next->name,next->name_len) ||
+            !equal_bytes(oi->path,oi->path_len,ni->path,ni->path_len) || oi->uid!=ni->uid || oi->caps!=ni->caps ||
+            !same_offset(r->manifest_bytes,old->name,staged->manifest_bytes,next->name,r->manifest_len,old->name_len) ||
+            !same_offset(r->manifest_bytes,oi->path,staged->manifest_bytes,ni->path,r->manifest_len,oi->path_len) ||
+            og->name!=old->name || ng->name!=next->name || og->name_len!=old->name_len ||
+            ng->name_len!=next->name_len || og->dependencies!=ng->dependencies || og->wave!=ng->wave ||
+            (!!r->entries[i].monitor != !!staged->entries[i].monitor)) return UNSUPPORTED;
+    }
+    /* All checks finished before the first write. Name and path pointers stay
+     * valid because their offsets and bytes have been proved unchanged. */
+    for (size_t i=0;i<r->manifest_len;++i) r->manifest_bytes[i]=staged->manifest_bytes[i];
+    r->manifest=staged->manifest;
+    for (size_t i=0;i<count;++i) {
+        r->controllers[i].service.policy=staged->controllers[i].service.policy;
+        r->controllers[i].service.max_failures=staged->controllers[i].service.max_failures;
+        r->monitors[i].timeout_ms=staged->monitors[i].timeout_ms;
+    }
+    r->config_generation=staged->config_generation;
+    r->manifest_generation=staged->manifest_generation;
+    return 0;
+}
 int dinit_runtime_shutdown(struct dinit_runtime *r) {
     if (!r || r->phase!=DINIT_RUNTIME_ACTIVE || !r->fleet.count || r->fleet.count>DINIT_FLEET_MAX) return BUSY;
     for (size_t i=0;i<r->fleet.count;++i) {
