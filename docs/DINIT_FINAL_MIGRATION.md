@@ -70,6 +70,19 @@ Host tests cover generation changes, bounded retries, validation failures and
 reordered grants. A test-only private ELF exercises reordered grants through
 the private ABI; this is not a production Dinit bootstrap.
 
+The prototype exposes read-only in-process diagnostic views of its recorded
+state: runtime phase and snapshot generations, and per-service name, PID,
+policy, dependency bits, historical boot state, retry counters and pending or
+uncertain operations. Inspection makes no kernel calls, copies names without
+returning raw operation tokens, and requires exclusive owner access for a
+coherent multi-call view. The process may already have changed: these views
+are not health, liveness or readiness guarantees. Names are untrusted bytes, not
+terminal-safe strings. Faulted and partially prepared runtimes deliberately
+expose no service list. This is neither a CLI nor an IPC protocol, has no access
+control and must not be exposed to untrusted clients without a separate design.
+Host tests cover empty, booting, active, degraded, stopped, uncertain and invalid
+queries; the test-only private ELF also checks active and degraded views.
+
 `system/dinit/reconcile.c` contains an isolated, freestanding-compatible C
 prototype for a single managed service. It reconciles exact path/UID/capability
 metadata, tracks asynchronous start tokens, handles identity conflicts, and

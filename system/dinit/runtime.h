@@ -92,4 +92,43 @@ enum dinit_runtime_result dinit_runtime_step(struct dinit_runtime *, const struc
  * shut down. Stops are issued in reverse dependency order. Other states need
  * explicit recovery; this function never cancels an in-flight start. */
 int dinit_runtime_shutdown(struct dinit_runtime *);
+
+/* In-process, read-only diagnostic views of the prototype, not a stable wire
+ * format, authorization boundary, kernel process query or readiness check.
+ * The single owner must not step/reload/mutate the runtime during a call or
+ * between header and service calls if it needs one coherent view. Names are
+ * copied as length-delimited untrusted bytes; escape them before displaying.
+ * No kernel calls, allocations or raw request tokens are exposed. Empty and
+ * faulted runtimes have no inspectable services and report zero generations
+ * and time, even after partial prepare or a later fault. Output must not
+ * overlap the runtime. Errors leave output unchanged. */
+enum dinit_status_flags {
+    DINIT_STATUS_START_PENDING=1u<<0,
+    DINIT_STATUS_MONITOR_ENABLED=1u<<1,
+    DINIT_STATUS_MONITOR_STOP_PENDING=1u<<2,
+    DINIT_STATUS_MONITOR_UNCERTAIN=1u<<3,
+    DINIT_STATUS_SHUTDOWN_SELECTED=1u<<4,
+    DINIT_STATUS_SHUTDOWN_STOP_PENDING=1u<<5,
+    DINIT_STATUS_SHUTDOWN_UNCERTAIN=1u<<6,
+    DINIT_STATUS_SHUTDOWN_CHECKING_EXIT=1u<<7
+};
+struct dinit_runtime_status {
+    enum dinit_runtime_phase phase;
+    size_t count;
+    uint64_t config_generation, manifest_generation, last_now;
+    int have_time;
+};
+struct dinit_runtime_service_status {
+    char name[DINIT_GRAPH_NAME_MAX];
+    size_t name_len;
+    enum dinit_phase phase;
+    enum dinit_restart_policy policy;
+    enum dinit_graph_state boot_state; /* Historical boot result, not readiness. */
+    uint32_t pid, failures, max_failures, flags;
+    uint64_t retry_at, heartbeat_timeout_ms, dependencies;
+};
+int dinit_runtime_get_status(const struct dinit_runtime *, struct dinit_runtime_status *);
+/* -2 means index out of range, -22 invalid state/arguments. */
+int dinit_runtime_get_service_status(const struct dinit_runtime *, size_t index,
+                                     struct dinit_runtime_service_status *);
 #endif

@@ -64,6 +64,10 @@ __attribute__((noreturn)) void _start(void) {
     if (result!=DINIT_RUNTIME_BOOT_FAILED || runtime.phase!=DINIT_RUNTIME_DEGRADED || graph.nodes[0].state!=DINIT_GRAPH_OK ||
         graph.nodes[1].state!=DINIT_GRAPH_OK || graph.nodes[2].state!=DINIT_GRAPH_FAILED ||
         graph.nodes[3].state!=DINIT_GRAPH_BLOCKED || !controllers[0].service.pid || !controllers[1].service.pid) finish(8);
+    struct dinit_runtime_status view; struct dinit_runtime_service_status service_view;
+    if (dinit_runtime_get_status(&runtime,&view) || view.phase!=DINIT_RUNTIME_DEGRADED || view.count!=4 ||
+        dinit_runtime_get_service_status(&runtime,3,&service_view) ||
+        service_view.boot_state!=DINIT_GRAPH_BLOCKED || service_view.phase!=DINIT_IDLE) finish(30);
     int64_t observed_now=dinit_private_time_ms();
     if (observed_now<0 || dinit_runtime_step(&runtime,&k,0,(uint64_t)observed_now,&service_index)!=DINIT_RUNTIME_IDLE || service_index!=0) finish(17);
     /* Reconstruct a controller and adopt the existing process, proving that
@@ -136,7 +140,13 @@ __attribute__((noreturn)) void _start(void) {
         __asm__ volatile("pause");
     }
     if (result!=DINIT_RUNTIME_BOOTED || runtime.phase!=DINIT_RUNTIME_ACTIVE ||
-        !controllers[0].service.pid || !controllers[1].service.pid || dinit_runtime_shutdown(&runtime)) finish(22);
+        !controllers[0].service.pid || !controllers[1].service.pid) finish(22);
+    if (dinit_runtime_get_status(&runtime,&view) || view.phase!=DINIT_RUNTIME_ACTIVE || view.count!=2 ||
+        view.manifest_generation!=runtime.manifest_generation ||
+        dinit_runtime_get_service_status(&runtime,1,&service_view) ||
+        service_view.phase!=DINIT_RUNNING || service_view.pid!=controllers[1].service.pid ||
+        service_view.boot_state!=DINIT_GRAPH_OK || service_view.dependencies!=1) finish(31);
+    if (dinit_runtime_shutdown(&runtime)) finish(22);
     result=DINIT_RUNTIME_IDLE;
     for (unsigned i=0;i<1000000 && result!=DINIT_RUNTIME_SHUTDOWN_COMPLETE;++i) {
         int64_t now=dinit_private_time_ms(); if (now<0) finish(23);

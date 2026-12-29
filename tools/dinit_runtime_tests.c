@@ -101,14 +101,51 @@ static uint64_t boot(struct mock *m,struct dinit_kernel *k,struct dinit_monitor_
 int main(void) {
     struct mock m; struct dinit_kernel k; struct dinit_monitor_io mio; struct dinit_config_io cio; size_t idx;
     setup(&m,&k,&mio,&cio);
+    struct dinit_runtime_status view;
+    struct dinit_runtime_service_status service_view, unchanged;
+    assert(!dinit_runtime_get_status(&r,&view) && view.phase==DINIT_RUNTIME_EMPTY && !view.count);
+    memset(&service_view,0xa5,sizeof(service_view)); memcpy(&unchanged,&service_view,sizeof(unchanged));
+    assert(dinit_runtime_get_service_status(&r,0,&service_view)==-2 && !memcmp(&service_view,&unchanged,sizeof(unchanged)));
+    assert(dinit_runtime_get_status(&r,(struct dinit_runtime_status *)(void *)&r)==-22);
+    assert(dinit_runtime_get_service_status(&r,0,(struct dinit_runtime_service_status *)(void *)&r)==-22);
+    assert(dinit_runtime_get_status(0,&view)==-22 && dinit_runtime_get_service_status(&r,0,0)==-22);
     struct mock mm={.config=manifest,.len=sizeof(manifest)-1};
     struct dinit_config_io manifest_io={&mm,generation,read_config};
     assert(!dinit_runtime_prepare_snapshots(&r,&cio,&manifest_io,options,3));
     assert(r.phase==DINIT_RUNTIME_BOOT && r.config_generation==5 && r.manifest_generation==5 && r.manifest.count==3);
     assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,3)==-16);
     assert(dinit_runtime_shutdown(&r)==-16);
+    assert(!dinit_runtime_get_status(&r,&view) && view.count==3 && view.config_generation==5 &&
+        view.manifest_generation==5 && !view.have_time);
+    assert(!dinit_runtime_get_service_status(&r,1,&service_view) && service_view.name_len==1 &&
+        service_view.name[0]=='b' && service_view.dependencies==1 && service_view.phase==DINIT_IDLE &&
+        service_view.boot_state==DINIT_GRAPH_PENDING && service_view.flags==DINIT_STATUS_MONITOR_ENABLED &&
+        service_view.heartbeat_timeout_ms==100);
+    assert(dinit_runtime_step(&r,&k,&mio,0,&idx)==DINIT_RUNTIME_PROGRESS);
+    assert(dinit_runtime_step(&r,&k,&mio,0,&idx)==DINIT_RUNTIME_PROGRESS);
+    assert(!dinit_runtime_get_service_status(&r,0,&service_view) &&
+        service_view.phase==DINIT_START_PENDING && (service_view.flags&DINIT_STATUS_START_PENDING));
     uint64_t now=boot(&m,&k,&mio); assert(r.phase==DINIT_RUNTIME_ACTIVE);
     assert(m.starts[0]==1 && m.starts[1]==1 && m.starts[2]==1);
+    memcpy(&saved,&r,sizeof(r));
+    assert(!dinit_runtime_get_status(&r,&view) && view.phase==DINIT_RUNTIME_ACTIVE && view.have_time && view.last_now==now);
+    assert(!dinit_runtime_get_service_status(&r,1,&service_view) && service_view.pid==11 &&
+        service_view.phase==DINIT_RUNNING && service_view.boot_state==DINIT_GRAPH_OK &&
+        service_view.policy==DINIT_ON_FAILURE && service_view.max_failures==3);
+    assert(!memcmp(&saved,&r,sizeof(r)) && m.starts[0]==1 && !m.stops);
+    r.monitors[1].stop_token=123; r.monitors[1].uncertain=1;
+    assert(!dinit_runtime_get_service_status(&r,1,&service_view) &&
+        (service_view.flags & (DINIT_STATUS_MONITOR_ENABLED|DINIT_STATUS_MONITOR_STOP_PENDING|DINIT_STATUS_MONITOR_UNCERTAIN))==
+        (DINIT_STATUS_MONITOR_ENABLED|DINIT_STATUS_MONITOR_STOP_PENDING|DINIT_STATUS_MONITOR_UNCERTAIN));
+    r.monitors[1].stop_token=0; r.monitors[1].uncertain=0;
+    memcpy(&unchanged,&service_view,sizeof(unchanged));
+    assert(dinit_runtime_get_service_status(&r,3,&service_view)==-2 && !memcmp(&service_view,&unchanged,sizeof(unchanged)));
+    r.entries[1].controller=0;
+    assert(dinit_runtime_get_service_status(&r,1,&service_view)==-22 && !memcmp(&service_view,&unchanged,sizeof(unchanged)));
+    r.entries[1].controller=&r.controllers[1];
+    r.controllers[1].name=r.controllers[1].name+2; /* no longer the graph's borrowed name */
+    assert(dinit_runtime_get_service_status(&r,1,&service_view)==-22 && !memcmp(&service_view,&unchanged,sizeof(unchanged)));
+    r.controllers[1].name=r.graph.nodes[1].name;
     assert(dinit_runtime_step(&r,&k,&mio,now-1,&idx)==DINIT_RUNTIME_ERROR);
     /* Crash c, observe its exit, back off, then restart without duplicating a/b. */
     m.state[2]=3;
@@ -125,6 +162,8 @@ int main(void) {
         assert(event!=DINIT_RUNTIME_ERROR && event!=DINIT_RUNTIME_SERVICE_UNCERTAIN);
     }
     assert(event==DINIT_RUNTIME_SHUTDOWN_COMPLETE && r.phase==DINIT_RUNTIME_STOPPED);
+    assert(!dinit_runtime_get_status(&r,&view) && view.phase==DINIT_RUNTIME_STOPPED && view.count==3);
+    assert(!dinit_runtime_get_service_status(&r,2,&service_view) && service_view.phase==DINIT_EXITED && !service_view.pid);
     assert(m.stops==3 && !memcmp(m.stop_order,"cba",3));
     assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)==DINIT_RUNTIME_ERROR);
     /* Live updates are staged: only policy/deadline/limit change, with no
@@ -146,6 +185,10 @@ int main(void) {
         r.controllers[0].service.pid==10 && r.controllers[0].name==old_name &&
         r.controllers[0].service.desired.path==old_path && r.monitors[1].timeout_ms==250 &&
         r.graph.nodes[0].state==DINIT_GRAPH_OK && r.manifest_generation==6 && m.starts[0]==1 && !m.stops);
+    assert(!dinit_runtime_get_status(&r,&view) && view.manifest_generation==6);
+    assert(!dinit_runtime_get_service_status(&r,0,&service_view) && service_view.pid==10 &&
+        service_view.policy==DINIT_ON_FAILURE && service_view.failures==2 && service_view.max_failures==9);
+    assert(!dinit_runtime_get_service_status(&r,1,&service_view) && service_view.heartbeat_timeout_ms==250);
     assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)!=DINIT_RUNTIME_ERROR);
     /* In-flight heartbeat stops reject reload before touching the source;
      * failed preparation and incompatible graph or authority preserve every
@@ -183,8 +226,13 @@ int main(void) {
     setup(&m,&k,&mio,&cio); assert(!dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,3));
     now=boot(&m,&k,&mio); assert(!dinit_runtime_shutdown(&r));
     assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)==DINIT_RUNTIME_PROGRESS && idx==2 && m.stops==1);
+    assert(!dinit_runtime_get_service_status(&r,2,&service_view) &&
+        (service_view.flags & (DINIT_STATUS_SHUTDOWN_SELECTED|DINIT_STATUS_SHUTDOWN_STOP_PENDING))==
+        (DINIT_STATUS_SHUTDOWN_SELECTED|DINIT_STATUS_SHUTDOWN_STOP_PENDING));
     m.poll_error=-2;
     assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)==DINIT_RUNTIME_SERVICE_UNCERTAIN && idx==2);
+    assert(!dinit_runtime_get_service_status(&r,2,&service_view) &&
+        (service_view.flags&DINIT_STATUS_SHUTDOWN_UNCERTAIN));
     m.poll_error=0;
     assert(dinit_runtime_step(&r,&k,&mio,++now,&idx)==DINIT_RUNTIME_SERVICE_UNCERTAIN && m.stops==1);
     /* Failed critical startup propagates through the graph; degraded monitoring
@@ -200,6 +248,8 @@ int main(void) {
     assert(r.graph.nodes[0].state==DINIT_GRAPH_FAILED && r.graph.nodes[1].state==DINIT_GRAPH_BLOCKED &&
            r.graph.nodes[2].state==DINIT_GRAPH_BLOCKED && !m.starts[1] && !m.starts[2]);
     assert(dinit_runtime_shutdown(&r)==-16);
+    assert(!dinit_runtime_get_status(&r,&view) && view.phase==DINIT_RUNTIME_DEGRADED && view.count==3);
+    assert(!dinit_runtime_get_service_status(&r,1,&service_view) && service_view.boot_state==DINIT_GRAPH_BLOCKED);
     assert(dinit_runtime_step(&r,&k,&mio,now++,&idx)==DINIT_RUNTIME_SERVICE_EXHAUSTED && idx==0);
     assert(dinit_runtime_step(&r,&k,&mio,now++,&idx)==DINIT_RUNTIME_WAIT_DEPENDENCY && idx==1);
     /* Trusted grant ordering is independent of manifest ordering; capabilities
@@ -229,6 +279,9 @@ int main(void) {
     m.config=bad; m.len=sizeof(bad)-1;
     assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,3)==-95 && r.phase==DINIT_RUNTIME_FAULT);
     assert(!m.starts[0] && !m.stops);
+    assert(!dinit_runtime_get_status(&r,&view) && view.phase==DINIT_RUNTIME_FAULT && !view.count &&
+        !view.config_generation && !view.manifest_generation && !view.have_time);
+    assert(dinit_runtime_get_service_status(&r,0,&service_view)==-2);
     setup(&m,&k,&mio,&cio); struct dinit_runtime_options badopts[3]; memcpy(badopts,options,sizeof(badopts));
     badopts[1].caps=0; assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,badopts,3)==-22);
     setup(&m,&k,&mio,&cio); memcpy(badopts,options,sizeof(badopts)); badopts[1].caps|=UINT64_C(1)<<63;

@@ -217,3 +217,71 @@ enum dinit_runtime_result dinit_runtime_step(struct dinit_runtime *r,const struc
         default: return DINIT_RUNTIME_ERROR;
     }
 }
+
+/* Inspection is deliberately local: recorded state can already be stale in
+ * the kernel. Reject overlap so even an error cannot corrupt the runtime. */
+static int status_disjoint(const struct dinit_runtime *r,const void *out,size_t size) {
+    if (!r || !out) return 0;
+    uintptr_t a=(uintptr_t)r,b=(uintptr_t)out;
+    return a<=b ? b-a>=sizeof(*r) : a-b>=size;
+}
+static int status_count(const struct dinit_runtime *r,size_t *count) {
+    if (r->phase==DINIT_RUNTIME_EMPTY || r->phase==DINIT_RUNTIME_FAULT) { *count=0; return 0; }
+    if (r->phase<DINIT_RUNTIME_BOOT || r->phase>DINIT_RUNTIME_STOPPED ||
+        !r->fleet.count || r->fleet.count>DINIT_MANIFEST_MAX_SERVICES ||
+        r->manifest_len>sizeof(r->manifest_bytes) || r->manifest.count!=r->fleet.count ||
+        !r->graph.finalized || r->graph.count!=r->fleet.count ||
+        r->fleet.entries!=r->entries || r->fleet.dependencies!=&r->graph) return INVALID;
+    if (r->phase==DINIT_RUNTIME_SHUTTING_DOWN && r->shutdown_index!=NO_INDEX &&
+        (r->shutdown_index>=r->fleet.count || r->stopping.controller!=&r->controllers[r->shutdown_index])) return INVALID;
+    *count=r->fleet.count; return 0;
+}
+int dinit_runtime_get_status(const struct dinit_runtime *r,struct dinit_runtime_status *out) {
+    if (!status_disjoint(r,out,sizeof(*out))) return INVALID;
+    size_t count; int rc=status_count(r,&count); if (rc) return rc;
+    struct dinit_runtime_status result={.phase=r->phase,.count=count};
+    /* A failed or absent preparation does not yield a committed snapshot. */
+    if (count) {
+        result.config_generation=r->config_generation; result.manifest_generation=r->manifest_generation;
+        result.last_now=r->last_now; result.have_time=r->have_time;
+    }
+    *out=result; return 0;
+}
+int dinit_runtime_get_service_status(const struct dinit_runtime *r,size_t index,
+                                    struct dinit_runtime_service_status *out) {
+    if (!status_disjoint(r,out,sizeof(*out))) return INVALID;
+    size_t count; int rc=status_count(r,&count); if (rc) return rc;
+    if (index>=count) return -2;
+    const struct dinit_controller *c=&r->controllers[index];
+    const struct dinit_service *s=&c->service;
+    const struct dinit_graph_node *node=&r->graph.nodes[index];
+    const struct dinit_monitor *m=r->entries[index].monitor;
+    uintptr_t base=(uintptr_t)r->manifest_bytes, name=(uintptr_t)c->name;
+    if (!c->name || name<base || name-base>r->manifest_len ||
+        !c->name_len || c->name_len>DINIT_GRAPH_NAME_MAX ||
+        c->name_len>r->manifest_len-(size_t)(name-base) ||
+        r->entries[index].controller!=c || node->name!=c->name || node->name_len!=c->name_len ||
+        node->state>DINIT_GRAPH_BLOCKED || s->phase<DINIT_IDLE || s->phase>DINIT_VERIFY_CONFLICT ||
+        s->policy<DINIT_ON_FAILURE || s->policy>DINIT_NEVER ||
+        (m && (m!=&r->monitors[index] || m->controller!=c))) return INVALID;
+    struct dinit_runtime_service_status result={0};
+    for (size_t i=0;i<c->name_len;++i) result.name[i]=c->name[i];
+    result.name_len=c->name_len; result.phase=s->phase; result.policy=s->policy;
+    result.boot_state=(enum dinit_graph_state)node->state; result.pid=s->pid;
+    result.failures=s->failures; result.max_failures=s->max_failures;
+    result.retry_at=s->retry_at; result.dependencies=node->dependencies;
+    if (s->phase==DINIT_START_PENDING || s->token) result.flags|=DINIT_STATUS_START_PENDING;
+    if (m) {
+        result.flags|=DINIT_STATUS_MONITOR_ENABLED;
+        result.heartbeat_timeout_ms=m->timeout_ms;
+        if (m->stop_token) result.flags|=DINIT_STATUS_MONITOR_STOP_PENDING;
+        if (m->uncertain) result.flags|=DINIT_STATUS_MONITOR_UNCERTAIN;
+    }
+    if (r->phase==DINIT_RUNTIME_SHUTTING_DOWN && r->shutdown_index==index) {
+        result.flags|=DINIT_STATUS_SHUTDOWN_SELECTED;
+        if (r->stopping.token) result.flags|=DINIT_STATUS_SHUTDOWN_STOP_PENDING;
+        if (r->stopping.uncertain) result.flags|=DINIT_STATUS_SHUTDOWN_UNCERTAIN;
+        if (r->stopping.checking_exit) result.flags|=DINIT_STATUS_SHUTDOWN_CHECKING_EXIT;
+    }
+    *out=result; return 0;
+}
