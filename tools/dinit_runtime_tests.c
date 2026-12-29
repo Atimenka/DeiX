@@ -20,6 +20,28 @@ static unsigned by_name(const char *n,size_t len) { assert(len==1 && *n>='a' && 
 static unsigned by_pid(uint32_t pid) { assert(pid>=10 && pid<=12); return pid-10; }
 static int64_t generation(void *v) { (void)v; return 5; }
 static int64_t unavailable(void *v) { (void)v; return -2; }
+struct changing_source {
+    const unsigned char *bytes; size_t len;
+    uint64_t generation; unsigned calls, change_checks; int fail_check;
+};
+static int64_t changing_generation(void *v) {
+    struct changing_source *s=v;
+    ++s->calls;
+    /* Reading the manifest uses one generation call; the runtime's second
+     * call is its post-planning validation. */
+    if (!(s->calls%2)) {
+        if (s->fail_check) return s->fail_check;
+        if (s->change_checks) { ++s->generation; --s->change_checks; }
+    }
+    return (int64_t)s->generation;
+}
+static int64_t changing_read(void *v,void *out,size_t off,size_t len,uint64_t generation_id) {
+    struct changing_source *s=v;
+    if (generation_id!=s->generation) return -116;
+    if (off>=s->len) return 0;
+    if (len>s->len-off) len=s->len-off;
+    memcpy(out,s->bytes+off,len); return (int64_t)len;
+}
 static int64_t read_config(void *v,void *out,size_t off,size_t len,uint64_t gen) {
     struct mock *m=v; assert(gen==5); if(off>=m->len) return 0;
     if(len>m->len-off) len=m->len-off;
@@ -129,6 +151,27 @@ int main(void) {
     assert(dinit_runtime_shutdown(&r)==-16);
     assert(dinit_runtime_step(&r,&k,&mio,now++,&idx)==DINIT_RUNTIME_SERVICE_EXHAUSTED && idx==0);
     assert(dinit_runtime_step(&r,&k,&mio,now++,&idx)==DINIT_RUNTIME_WAIT_DEPENDENCY && idx==1);
+    /* Trusted grant ordering is independent of manifest ordering; capabilities
+     * and heartbeat policy must stay attached to their exact service identity. */
+    setup(&m,&k,&mio,&cio);
+    struct dinit_runtime_options reordered[3]={options[2],options[0],options[1]};
+    reordered[0].max_failures=7; reordered[1].max_failures=8; reordered[2].max_failures=9;
+    assert(!dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,reordered,3));
+    assert(r.controllers[0].service.max_failures==8 && r.controllers[1].service.max_failures==9 && r.controllers[2].service.max_failures==7);
+    assert(r.controllers[0].service.desired.caps==0 && r.controllers[1].service.desired.caps==(UINT64_C(1)<<10));
+    assert(!r.entries[0].monitor && r.entries[1].monitor==&r.monitors[1] && !r.entries[2].monitor);
+    now=boot(&m,&k,&mio); assert(m.caps[0]==0 && m.caps[1]==(UINT64_C(1)<<10) && m.caps[2]==0);
+    /* Changing manifest order must not move grants either; dependency waves
+     * still start a before b before c despite c appearing first. */
+    setup(&m,&k,&mio,&cio);
+    static const unsigned char reverse_manifest[]=
+        "[service]\nname=c\nspawn=elf:" PATH "\ndeps=b\nrestart=always\n"
+        "[service]\nname=b\nspawn=elf:" PATH "\ndeps=a\nrestart=on-fail\ndeadline_ms=100\n"
+        "[service]\nname=a\nspawn=elf:" PATH "\nrestart=always\n";
+    assert(!dinit_runtime_prepare(&r,&cio,reverse_manifest,sizeof(reverse_manifest)-1,options,3));
+    assert(r.controllers[0].name[0]=='c' && r.controllers[1].name[0]=='b' && r.controllers[2].name[0]=='a');
+    assert(r.controllers[1].service.desired.caps==(UINT64_C(1)<<10) && r.entries[1].monitor==&r.monitors[1]);
+    now=boot(&m,&k,&mio); assert(m.starts[0]==1 && m.starts[1]==1 && m.starts[2]==1 && m.caps[1]==(UINT64_C(1)<<10));
     /* Invalid config, path, grants and capability/heartbeat combinations must
      * fail before any kernel service operation. */
     setup(&m,&k,&mio,&cio); static const unsigned char bad[]="on boot\nservice x /bad 3\n";
@@ -147,6 +190,26 @@ int main(void) {
     setup(&m,&k,&mio,&cio); assert(dinit_runtime_prepare(&r,&cio,manifest,sizeof(manifest)-1,options,2)==-22);
     setup(&m,&k,&mio,&cio); static const unsigned char builtin[]="[service]\nname=a\nspawn=proc:kernel_task\n";
     assert(dinit_runtime_prepare(&r,&cio,builtin,sizeof(builtin)-1,options,1)==-95 && !m.starts[0]);
+    /* A changed manifest during init planning forces a complete retry. No
+     * controller is stepped and no service can start before success. */
+    setup(&m,&k,&mio,&cio);
+    struct changing_source changed={.bytes=manifest,.len=sizeof(manifest)-1,.generation=5,.change_checks=1};
+    struct dinit_config_io changing={&changed,changing_generation,changing_read};
+    assert(!dinit_runtime_prepare_snapshots(&r,&cio,&changing,options,3));
+    assert(changed.calls==4 && r.manifest_generation==6 && r.config_generation==5);
+    assert(r.phase==DINIT_RUNTIME_BOOT && !m.starts[0] && !m.starts[1] && !m.starts[2]);
+    setup(&m,&k,&mio,&cio); changed=(struct changing_source){.bytes=manifest,.len=sizeof(manifest)-1,.generation=5,.change_checks=3};
+    assert(dinit_runtime_prepare_snapshots(&r,&cio,&changing,options,3)==-116);
+    assert(changed.calls==6 && r.phase==DINIT_RUNTIME_FAULT && !m.starts[0]);
+    setup(&m,&k,&mio,&cio); changed=(struct changing_source){.bytes=manifest,.len=sizeof(manifest)-1,.generation=5,.fail_check=-2};
+    assert(dinit_runtime_prepare_snapshots(&r,&cio,&changing,options,3)==-2 && r.phase==DINIT_RUNTIME_FAULT && !m.starts[0]);
+    /* The init snapshot can change independently; it gets the same bounded
+     * validation and retry treatment as the manifest. */
+    setup(&m,&k,&mio,&cio); changed=(struct changing_source){.bytes=good_config,.len=sizeof(good_config)-1,.generation=5,.change_checks=1};
+    assert(!dinit_runtime_prepare_snapshots(&r,&changing,&manifest_io,options,3));
+    assert(changed.calls==4 && r.config_generation==6 && r.manifest_generation==5 && !m.starts[0]);
+    setup(&m,&k,&mio,&cio); changed=(struct changing_source){.bytes=good_config,.len=sizeof(good_config)-1,.generation=5,.change_checks=3};
+    assert(dinit_runtime_prepare_snapshots(&r,&changing,&manifest_io,options,3)==-116 && r.phase==DINIT_RUNTIME_FAULT && !m.starts[0]);
     setup(&m,&k,&mio,&cio); manifest_io.generation=unavailable;
     assert(dinit_runtime_prepare_snapshots(&r,&cio,&manifest_io,options,3)==-2 && r.phase==DINIT_RUNTIME_FAULT && !m.starts[0]);
     setup(&m,&k,&mio,&cio); static const unsigned char bad_mount[]="on boot\nmount erofs /dev/system /system rw\n";

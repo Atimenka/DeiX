@@ -45,15 +45,20 @@ The test-only private ELF exercises both a degraded startup and a complete
 startup/shutdown lifecycle against the actual private ABI. A bounded, versioned
 fixed-path manifest snapshot and worker-driven refresh now let the test runtime
 read its service policy from the system image rather than embedding it. The
-manifest fixture is shipped only in test images. The init and manifest snapshots
-are individually consistent but not atomic as a pair; new QEMU results are
-needed for the snapshot integration. The runtime is deliberately not installed as
-production Dinit: it still cannot handle built-in `proc:` tasks, MEX, mount
-execution, sessions, CLI, security policy, manager recovery or login gating.
-Config mount checks do not mount or authenticate devices. Its options are
-trusted caller-supplied policy and are not inferred from the manifest. Each
-option is bound to an exact service name and image path; reordered or changed
-manifest entries fail closed rather than transferring a capability grant.
+manifest fixture is shipped only in test images. The prepare path now checks
+both snapshot generations again after planning and retries boundedly if either
+changed. Given the kernel's monotonic non-reused generations, a successful pair
+was simultaneously current at some instant; this does not make separate source
+updates transactional, nor does it implement a live reload. The runtime is
+deliberately not installed as production Dinit: it still cannot handle built-in
+`proc:` tasks, MEX, mount execution, sessions, CLI, security policy, manager
+recovery or login gating. Config mount checks do not mount or authenticate
+devices. Options are trusted caller-supplied policy, not inferred from the
+manifest. Each grant is bound to a unique exact service name and image path,
+independent of ordering; missing, duplicate or mismatched grants fail closed.
+Host tests cover generation changes, bounded retries, validation failures and
+reordered grants. A test-only private ELF exercises reordered grants through
+the private ABI; this is not a production Dinit bootstrap.
 
 `system/dinit/reconcile.c` contains an isolated, freestanding-compatible C
 prototype for a single managed service. It reconciles exact path/UID/capability

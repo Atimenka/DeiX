@@ -33,16 +33,23 @@ int dinit_runtime_prepare(struct dinit_runtime *r, const struct dinit_config_io 
     if (rc) return prepare_failed(r,rc);
     for (size_t i=0;i<n;++i) {
         const struct dinit_controller *c=&r->controllers[i];
-        if (!equal_bytes(options[i].name,options[i].name_len,c->name,c->name_len) ||
-            !equal_bytes(options[i].image_path,options[i].image_path_len,c->service.desired.path,c->service.desired.path_len) ||
-            (options[i].caps & ~DELEGABLE) || options[i].monitor_heartbeat<0 || options[i].monitor_heartbeat>1 ||
-            (options[i].monitor_heartbeat && (!(options[i].caps & HEARTBEAT) || !r->manifest.services[i].deadline_ms)))
+        const struct dinit_runtime_options *grant=0;
+        /* Names in a valid manifest are unique. Require exactly one trusted
+         * grant per name; do not transfer authority when entries are reordered. */
+        for (size_t j=0;j<n;++j) if (equal_bytes(options[j].name,options[j].name_len,c->name,c->name_len)) {
+            if (grant) return prepare_failed(r,INVALID);
+            grant=&options[j];
+        }
+        if (!grant ||
+            !equal_bytes(grant->image_path,grant->image_path_len,c->service.desired.path,c->service.desired.path_len) ||
+            (grant->caps & ~DELEGABLE) || grant->monitor_heartbeat<0 || grant->monitor_heartbeat>1 ||
+            (grant->monitor_heartbeat && (!(grant->caps & HEARTBEAT) || !r->manifest.services[i].deadline_ms)))
             return prepare_failed(r,INVALID);
-        r->controllers[i].service.desired.caps=options[i].caps;
-        r->controllers[i].service.max_failures=options[i].max_failures;
+        r->controllers[i].service.desired.caps=grant->caps;
+        r->controllers[i].service.max_failures=grant->max_failures;
         r->monitors[i]=(struct dinit_monitor){.controller=&r->controllers[i],.timeout_ms=r->manifest.services[i].deadline_ms};
         r->entries[i]=(struct dinit_fleet_entry){.controller=&r->controllers[i],
-            .monitor=options[i].monitor_heartbeat ? &r->monitors[i] : 0};
+            .monitor=grant->monitor_heartbeat ? &r->monitors[i] : 0};
     }
     r->boot=(struct dinit_boot_supervisor){&r->graph,r->controllers,n};
     r->fleet=(struct dinit_fleet){.entries=r->entries,.count=n,.dependencies=&r->graph};
@@ -52,12 +59,30 @@ int dinit_runtime_prepare(struct dinit_runtime *r, const struct dinit_config_io 
 int dinit_runtime_prepare_snapshots(struct dinit_runtime *r,const struct dinit_config_io *init_io,
     const struct dinit_config_io *manifest_io,const struct dinit_runtime_options *options,size_t n) {
     if (!r || r->phase!=DINIT_RUNTIME_EMPTY) return BUSY;
-    size_t len=0; uint64_t generation=0;
-    int rc=dinit_config_read(manifest_io,r->manifest_bytes,sizeof(r->manifest_bytes),&len,&generation);
-    if (rc) return prepare_failed(r,rc);
-    rc=dinit_runtime_prepare(r,init_io,r->manifest_bytes,len,options,n);
-    if (!rc) r->manifest_generation=generation;
-    return rc;
+    if (!init_io || !init_io->generation || !manifest_io || !manifest_io->generation)
+        return prepare_failed(r,INVALID);
+    /* Generations are monotonic and never reused. Check both after reading and
+     * planning so the two snapshots were simultaneously current at some point.
+     * This is not a transaction that updates the two sources together. */
+    for (unsigned attempt=0;attempt<3;++attempt) {
+        size_t len=0; uint64_t generation=0;
+        int rc=dinit_config_read(manifest_io,r->manifest_bytes,sizeof(r->manifest_bytes),&len,&generation);
+        if (rc) return prepare_failed(r,rc);
+        rc=dinit_runtime_prepare(r,init_io,r->manifest_bytes,len,options,n);
+        if (rc) return rc;
+        int64_t manifest_now=manifest_io->generation(manifest_io->ctx);
+        if (manifest_now<=0) return prepare_failed(r,manifest_now<0 ? (int)manifest_now : -5);
+        int64_t init_now=init_io->generation(init_io->ctx);
+        if (init_now<=0) return prepare_failed(r,init_now<0 ? (int)init_now : -5);
+        if ((uint64_t)manifest_now==generation && (uint64_t)init_now==r->config_generation) {
+            r->manifest_generation=generation;
+            return 0;
+        }
+        /* Nothing has been started yet. Rebuild all owned state on the next
+         * attempt; callers must not concurrently step or inspect this object. */
+        r->phase=DINIT_RUNTIME_EMPTY;
+    }
+    return prepare_failed(r,-116);
 }
 int dinit_runtime_shutdown(struct dinit_runtime *r) {
     if (!r || r->phase!=DINIT_RUNTIME_ACTIVE || !r->fleet.count || r->fleet.count>DINIT_FLEET_MAX) return BUSY;

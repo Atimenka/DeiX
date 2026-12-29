@@ -45,12 +45,13 @@ __attribute__((noreturn)) void _start(void) {
     dinit_private_kernel(&k); dinit_private_config_io(&io);
     /* Explicit grants come from the trusted test harness, not the manifest. */
     const struct dinit_runtime_options options[4]={
-        {.name="policy-test-a",.name_len=13,.image_path=path,.image_path_len=sizeof(path)-1,.max_failures=1},
         {.name="policy-test-b",.name_len=13,.image_path=path,.image_path_len=sizeof(path)-1,.caps=(1u<<10),.max_failures=1},
+        {.name="policy-test-a",.name_len=13,.image_path=path,.image_path_len=sizeof(path)-1,.max_failures=1},
         {.name="policy-test-bad",.name_len=15,.image_path="/system/tests/absent-policy-test.elf",.image_path_len=sizeof("/system/tests/absent-policy-test.elf")-1,.max_failures=1},
         {.name="policy-test-blocked",.name_len=19,.image_path=path,.image_path_len=sizeof(path)-1,.max_failures=1}};
     if (dinit_runtime_prepare(&runtime,&io,manifest_text,sizeof(manifest_text)-1,options,4) ||
-        !runtime.config_generation || runtime.init.count!=2 || runtime.manifest.count!=4) finish(1);
+        !runtime.config_generation || runtime.init.count!=2 || runtime.manifest.count!=4 ||
+        controllers[0].service.desired.caps!=0 || controllers[1].service.desired.caps!=(1u<<10)) finish(1);
     if (dinit_private_heartbeat()) finish(2);
     enum dinit_runtime_result result=DINIT_RUNTIME_IDLE; size_t service_index=0;
     for (unsigned i=0;i<1000000 && result!=DINIT_RUNTIME_BOOT_FAILED;++i) {
@@ -121,10 +122,11 @@ __attribute__((noreturn)) void _start(void) {
     if (polled || reload_status || reload_pid || call4(0x44580018,0,0,0,0)<=old_generation ||
         call4(0x44580019,0x100000,0,1,(unsigned long)old_generation)!=-116) finish(29);
     const struct dinit_runtime_options healthy_options[2]={
-        {.name="policy-runtime-a",.name_len=16,.image_path=path,.image_path_len=sizeof(path)-1,.max_failures=2},
-        {.name="policy-runtime-b",.name_len=16,.image_path=path,.image_path_len=sizeof(path)-1,.max_failures=2}};
+        {.name="policy-runtime-b",.name_len=16,.image_path=path,.image_path_len=sizeof(path)-1,.max_failures=3},
+        {.name="policy-runtime-a",.name_len=16,.image_path=path,.image_path_len=sizeof(path)-1,.max_failures=2}};
     if (dinit_runtime_prepare_snapshots(&runtime,&io,&manifest_io,healthy_options,2) ||
-        runtime.manifest_generation<=(uint64_t)old_generation) finish(18);
+        runtime.manifest_generation<=(uint64_t)old_generation ||
+        controllers[0].service.max_failures!=2 || controllers[1].service.max_failures!=3) finish(18);
     result=DINIT_RUNTIME_IDLE;
     for (unsigned i=0;i<1000000 && result!=DINIT_RUNTIME_BOOTED;++i) {
         int64_t now=dinit_private_time_ms(); if (now<0) finish(19);
