@@ -21,7 +21,8 @@ static struct service services[8];
 static struct request requests[16];
 static long next_token=1;
 static unsigned next_pid=40, starts, stops, delegated;
-static int simulate_zombie;
+static int simulate_zombie, simulate_session;
+static unsigned session_reads;
 static uint64_t clock_ms, manifest_generation=1;
 static unsigned char manifest[8192];
 static size_t manifest_len;
@@ -113,6 +114,13 @@ static long syscall_result(pid_t pid, struct user_regs_struct *r) {
     ++clock_ms;
     switch (nr) {
     case 0x44580005: return 0; /* heartbeat */
+    case 0x44580013: {
+        if (!simulate_session) return -1;
+        ++session_reads;
+        if (a==0x100000) return -14;
+        unsigned char wire[48]={0}; wire[0]=0xe8; wire[1]=3; wire[4]=5;
+        memcpy(wire+16,"alice",5); transfer(pid,a,wire,sizeof(wire),1); return 0;
+    }
     case 0x44580015: {
         if (!simulate_zombie || a>=99) return -2;
         struct zombie z={.pid=99,.name_len=13,.code=37};
@@ -179,10 +187,11 @@ static long syscall_result(pid_t pid, struct user_regs_struct *r) {
     }
 }
 int main(int argc,char **argv) {
-    if (argc<2 || argc>3 || (argc==3 && strcmp(argv[2],"--zombie"))) {
-        fprintf(stderr,"usage: %s private-policy-test.elf [--zombie]\n",argv[0]); return 2;
+    if (argc<2 || argc>3 || (argc==3 && strcmp(argv[2],"--zombie") && strcmp(argv[2],"--session"))) {
+        fprintf(stderr,"usage: %s test.elf [--zombie|--session]\n",argv[0]); return 2;
     }
-    simulate_zombie=argc==3;
+    simulate_zombie=argc==3 && !strcmp(argv[2],"--zombie");
+    simulate_session=argc==3 && !strcmp(argv[2],"--session");
     FILE *mf=fopen("tools/dinit_runtime_test.manifest","rb"); if (!mf) fail("open test manifest");
     manifest_len=fread(manifest,1,sizeof(manifest),mf);
     if (ferror(mf) || !manifest_len || (manifest_len==sizeof(manifest) && fgetc(mf)!=EOF)) fail("read test manifest");
@@ -202,6 +211,12 @@ int main(int argc,char **argv) {
         if (ptrace(PTRACE_SYSCALL,pid,0,0)<0) fail("syscall resume");
         if (waitpid(pid,&status,0)!=pid) fail("wait");
         if (WIFEXITED(status)) {
+            if (simulate_session) {
+                if (WEXITSTATUS(status) || session_reads!=2) {
+                    fprintf(stderr,"session simulation failed: exit=%d reads=%u\n",WEXITSTATUS(status),session_reads); return 1;
+                }
+                puts("dinit private session ABI simulation: OK"); return 0;
+            }
             int expected_exit=simulate_zombie ? 8 : 0;
             unsigned expected_starts=simulate_zombie ? 1 : 5;
             unsigned expected_stops=simulate_zombie ? 0 : 4;

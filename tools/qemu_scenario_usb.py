@@ -23,12 +23,13 @@ successfully!», «[loginui] графический вход, создание �
 import os, pty, subprocess, select, time, sys, signal
 
 IMG = os.environ.get('DEIX_USB_IMAGE', 'build/deix_disk.img')
-LOG_PATH = '/tmp/qemu_scenario_usb.log'
-ERR_PATH = '/tmp/qemu_scenario_usb.err'
+LOG_PATH = os.environ.get('DEIX_USB_LOG', '/tmp/qemu_scenario_usb.log')
+ERR_PATH = os.environ.get('DEIX_USB_ERR', '/tmp/qemu_scenario_usb.err')
 
 proc = None
 master = None
 buf = b''
+phase = 'startup'
 logf = open(LOG_PATH, 'wb')
 
 
@@ -139,6 +140,7 @@ def snapshot(title):
 
 try:
     # ==== Фаза 1: загрузка с USB, активация RAM-диска ====
+    phase = 'boot_1'
     print('=== Фаза 1: загрузка с USB (без ATA-диска) ===', flush=True)
     start_qemu()
     r = wait_for([b'mini kernel booted successfully!'], desc='первый бут с USB', timeout=120)
@@ -165,6 +167,7 @@ try:
     print('  [OK] без DX-DISK-0004 — разделы читаются из RAM-диска', flush=True)
 
     # ==== Фаза 2: настройка + вход (live-сессия) ====
+    phase = 'setup'
     print('=== Фаза 2: настройка + вход (live-сессия с USB) ===', flush=True)
     if not wait_for(['[loginui] графический вход, создание учётки: true'],
                     desc='графический вход, режим настройки', timeout=60):
@@ -190,6 +193,7 @@ try:
     print('  [OK] QEMU остановлен (моделируем перезагрузку)', flush=True)
 
     # ==== Фаза 3: перезагрузка — live-сессия, аккаунты в RAM (ожидаемо) ====
+    phase = 'boot_2'
     print('=== Фаза 3: перезагрузка — live-сессия (аккаунты в RAM) ===', flush=True)
     buf = b''
     start_qemu()
@@ -208,6 +212,7 @@ try:
         snapshot('фаза 3: DX-DISK-0004')
         print('>>> ФАЗА 3 FAIL: DX-DISK-0004 после перезагрузки', flush=True)
         sys.exit(10)
+    phase = 'verify_2'
     # Live-сессия: после перезагрузки аккаунты в RAM-диске — система снова
     # в режиме настройки. Это ожидаемо для загрузки с флешки.
     if not wait_for(['[loginui] графический вход, создание учётки: true'],
@@ -219,5 +224,11 @@ try:
     print('>>> ИТОГ: PASS — загрузка с USB/Ventoy работает из RAM-диска', flush=True)
     sys.exit(0)
 finally:
+    # Fixed, non-secret metadata only. Never publish serial output or user input
+    # as a GitHub annotation. A hard timeout may prevent this from being written.
+    exc = sys.exc_info()[1]
+    code = exc.code if isinstance(exc, SystemExit) and isinstance(exc.code, int) else 255
+    logf.write(f"\n[deix-usb-test] phase={phase} code={code}\n".encode('ascii'))
+    logf.flush()
     stop_qemu()
     logf.close()

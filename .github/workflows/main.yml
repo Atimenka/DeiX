@@ -42,6 +42,9 @@ jobs:
       - name: Python tools compile check
         run: python3 -m py_compile tools/*.py
 
+      - name: USB diagnostic annotation tests
+        run: python3 tools/test_annotate_usb.py
+
       - name: Partition map cross-check
         run: python3 tools/check_partition_map.py
 
@@ -265,11 +268,16 @@ jobs:
       # (весь образ в 0x4000000), а ядро читает разделы из памяти — это
       # сценарий загрузки с флешки/Ventoy, где нет аппаратного ATA.
       - name: QEMU scenario - boot from USB (no ATA disk, RAM-disk path)
+        id: qemu_usb
         timeout-minutes: 15
         run: |
           # Релизная копия создана до QEMU-тестов и не содержит их аккаунтов.
           cp build/deix-*-x86_64.img /tmp/deix-usb-factory.img
           DEIX_USB_IMAGE=/tmp/deix-usb-factory.img python3 tools/qemu_scenario_usb.py
+
+      - name: Annotate USB scenario failure
+        if: failure() && steps.qemu_usb.conclusion == 'failure'
+        run: python3 tools/annotate_usb_test.py /tmp/qemu_scenario_usb.log
 
       - name: Upload USB scenario log
         if: always()

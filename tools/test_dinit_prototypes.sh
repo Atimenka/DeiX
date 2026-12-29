@@ -13,6 +13,7 @@ run controller system/dinit/reconcile.c system/dinit/controller.c tools/dinit_co
 run monitor system/dinit/reconcile.c system/dinit/controller.c system/dinit/monitor.c tools/dinit_monitor_tests.c
 run stop system/dinit/stop.c tools/dinit_stop_tests.c
 run fleet system/dinit/boot_graph.c system/dinit/reconcile.c system/dinit/controller.c system/dinit/monitor.c system/dinit/fleet.c tools/dinit_fleet_tests.c
+run session system/dinit/session.c tools/dinit_session_tests.c
 run config system/dinit/config.c tools/dinit_config_tests.c
 run init_config system/dinit/init_config.c tools/dinit_init_config_tests.c
 run mount_policy system/dinit/init_config.c system/dinit/mount_policy.c tools/dinit_mount_policy_tests.c
@@ -48,3 +49,14 @@ if grep -Eiq '^\s*[0-9a-f]+:\s+(c4|c5|62)\s' "$work/probe.disasm"; then
 fi
 "$work/simulator" "$work/probe.elf"
 "$work/simulator" "$work/probe.elf" --zombie
+"$cc" -march=x86-64 -mtune=generic -nostdlib -nostartfiles -static-pie -fPIE -ffreestanding -fno-builtin \
+    -fno-stack-protector -mno-red-zone -mgeneral-regs-only -Os -Wall -Wextra -Werror \
+    -Wl,--build-id=none -Wl,-z,noseparate-code -o "$work/session.elf" \
+    tools/private_session_probe.c system/dinit/session.c system/dinit/private_abi.c
+objdump -d "$work/session.elf" > "$work/session.disasm"
+if grep -Eq '%(xmm|ymm|zmm|mm[0-7])' "$work/session.disasm" ||
+   grep -Eiq '^\s*[0-9a-f]+:\s+(c4|c5|62)\s' "$work/session.disasm"; then
+    echo 'Dinit session probe unexpectedly uses SIMD or VEX/EVEX instructions' >&2
+    exit 1
+fi
+"$work/simulator" "$work/session.elf" --session

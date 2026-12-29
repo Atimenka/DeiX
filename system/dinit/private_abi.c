@@ -96,5 +96,11 @@ void dinit_private_manifest_io(struct dinit_config_io *out) {
 void dinit_private_monitor_io(struct dinit_monitor_io *out) {
     *out = (struct dinit_monitor_io){ 0, observe, stop };
 }
+static int session_read(void *ctx,unsigned char out[DINIT_SESSION_WIRE_SIZE]) {
+    (void)ctx; return (int)call4(0x44580013,(unsigned long)out,0,0,0);
+}
+void dinit_private_session_io(struct dinit_session_io *out) {
+    *out=(struct dinit_session_io){0,session_read};
+}
 int64_t dinit_private_time_ms(void) { return call4(0x44580010, 0, 0, 0, 0); }
 int dinit_private_heartbeat(void) { return (int)call4(0x44580005, 0, 0, 0, 0); }

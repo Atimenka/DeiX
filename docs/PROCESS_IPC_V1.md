@@ -221,6 +221,16 @@ stream, logout API, authorization gate, policy implementation or Dinit session
 ownership. Current UI has no corresponding logout path. A replacement manager
 must still handle future session lifecycle and reconciliation explicitly.
 
+The experimental C prototype now provides `dinit_private_session_io` and
+`dinit_session_read` to read this existing record. The adapter does not grant
+`READ_SESSION`; the kernel still checks the calling process. The decoder checks
+length, UTF-8 and zero padding before committing the output, propagates syscall
+errors, and rejects malformed records with -5. Its copied, length-delimited name
+must be escaped for display. This is only a point-in-time read, not a logout
+protocol, policy transfer, event subscription or authentication proof. Host and
+ptrace-simulator tests exercise the decoder; the test-only CPL3 session probe
+uses it after login, subject to the outcome of the real QEMU CI run.
+
 ### Finished managed processes
 
 `0x44580015` enumerates unreaped managed zombies using `(after_pid, out_ptr)`

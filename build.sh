@@ -129,9 +129,9 @@ if [ "${DEIX_TEST_ADDRESS_SPACE:-}" = "1" ]; then
     gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -Os \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_delegated_probe.elf" tools/private_delegated_probe.c
-    gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -Os \
+    gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -ffreestanding -fno-builtin -fno-stack-protector -Os -Wall -Wextra -Werror \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
-        -o "$BUILD/private_session_probe.elf" tools/private_session_probe.c
+        -o "$BUILD/private_session_probe.elf" tools/private_session_probe.c system/dinit/session.c system/dinit/private_abi.c
     gcc -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone -nostdlib -nostartfiles -static-pie -fPIE -Os \
         -Wl,--build-id=none -Wl,-z,noseparate-code \
         -o "$BUILD/private_exit_probe.elf" tools/private_exit_probe.c
