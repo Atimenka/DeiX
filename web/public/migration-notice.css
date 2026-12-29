@@ -24,7 +24,7 @@
   font-weight: 600;
   line-height: 1.4;
 }
-.migration-notice__link {
+:root .migration-notice .migration-notice__link {
   display: inline-block;
   max-width: 100%;
   box-sizing: border-box;
@@ -39,7 +39,7 @@
   text-decoration: underline;
   text-underline-offset: 4px;
 }
-.migration-notice__link:hover {
+:root .migration-notice .migration-notice__link:hover {
   background: #503700;
   color: #fff;
 }
